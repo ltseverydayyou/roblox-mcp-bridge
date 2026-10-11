@@ -1,3 +1,4 @@
+import { MCP_HTTP_ENABLED } from "../config.js";
 import type { IncomingMessage, ServerResponse } from "http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
@@ -14,13 +15,13 @@ function jsonError(res: ServerResponse, status: number, message: string): void {
 }
 
 export function isAndroidMcpRequest(req: IncomingMessage): boolean {
-  if (process.env.ROBLOX_MCP_HTTP !== "true") return false;
+  if (!MCP_HTTP_ENABLED) return false;
   const path = new URL(req.url || "/", "http://127.0.0.1").pathname;
   return path === "/mcp";
 }
 
 export function isAndroidOAuthDiscoveryRequest(req: IncomingMessage): boolean {
-  if (process.env.ROBLOX_MCP_HTTP !== "true") return false;
+  if (!MCP_HTTP_ENABLED) return false;
   const path = new URL(req.url || "/", "http://127.0.0.1").pathname;
   return path === "/.well-known/oauth-protected-resource" ||
     path.startsWith("/.well-known/oauth-protected-resource/");
@@ -28,7 +29,7 @@ export function isAndroidOAuthDiscoveryRequest(req: IncomingMessage): boolean {
 
 export async function handleAndroidMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!isLoopback(req.socket.remoteAddress)) {
-    jsonError(res, 403, "The Android MCP transport is restricted to localhost.");
+    jsonError(res, 403, "The HTTP MCP transport is restricted to localhost.");
     return;
   }
 
@@ -40,7 +41,7 @@ export async function handleAndroidMcp(req: IncomingMessage, res: ServerResponse
         : body && typeof body === "object" && "method" in body && typeof body.method === "string"
           ? body.method
           : "unknown";
-      console.error(`[Android MCP] Request reached phone: ${method} (stateless).`);
+      console.error(`[HTTP MCP] Request received: ${method} (stateless).`);
       const server = createMcpServer();
       const transport = new StreamableHTTPServerTransport({
         // Tunnel work can arrive after the Android bridge has restarted while
@@ -64,11 +65,11 @@ export async function handleAndroidMcp(req: IncomingMessage, res: ServerResponse
     });
     res.end(JSON.stringify({
       jsonrpc: "2.0",
-      error: { code: -32000, message: "Stateless Android MCP accepts POST requests only." },
+      error: { code: -32000, message: "Stateless HTTP MCP accepts POST requests only." },
       id: null,
     }));
   } catch (error) {
-    console.error("[Android MCP] Request failed:", error);
+    console.error("[HTTP MCP] Request failed:", error);
     if (!res.headersSent) jsonError(res, 500, "Internal MCP transport error.");
   }
 }

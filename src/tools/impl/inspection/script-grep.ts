@@ -1,9 +1,11 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { clientStampPrefix, toolTextResponse, type ToolTextResponse } from "../../factory.js";
 import { isSecondaryRelay, relayToolToApi } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 import { fetchScriptSearchIndex, type ScriptSearchDocument } from "./script-sources.js";
+import { pageResults } from "../../result-pages.js";
 
 interface ScriptMatch {
   script: ScriptSearchDocument;
@@ -41,7 +43,7 @@ function getLineBlock(lines: string[], lineIndex: number, contextLines: number):
 
   for (let i = start; i <= end; i += 1) {
     const marker = i === lineIndex ? ">" : " ";
-    block.push(`${marker} ${i + 1}: ${lines[i] ?? ""}`);
+    block.push(`${marker} ${i + 1}: ${(lines[i] ?? "").slice(0, 500)}`);
   }
 
   return block.join("\n");
@@ -54,7 +56,7 @@ function searchScripts(
 ): { matches: ScriptMatch[]; totalMatches: number; limited: boolean } {
   // Clamp every numeric parameter so a single MCP call cannot flood context.
   // (Mirrors the hard caps the HTTP /api/tool relay already enforces.)
-  const limit = clampInt(options.limit, 10, 1, 100);
+  const limit = clampInt(options.limit, 10, 1, 1000);
   const contextLines = clampInt(options.contextLines, 1, 0, 10);
   const maxMatchesPerScript = clampInt(options.maxMatchesPerScript, 3, 1, 50);
   const maxResults =
@@ -96,7 +98,7 @@ function searchScripts(
       const line = lines[lineIndex] ?? "";
       if (!regex.test(line)) continue;
 
-      blocks.push(getLineBlock(lines, lineIndex, contextLines));
+      blocks.push(getLineBlock(lines, lineIndex, contextLines).slice(0, 2000));
     }
 
     if (blocks.length === 0) continue;
@@ -134,8 +136,17 @@ function formatResults(
   return header + "\n\n" + body.join("\n\n---\n\n");
 }
 
+export function grepScripts(scripts: ScriptSearchDocument[], options: SearchOptions & { cursor?: string }) {
+  const query = compileQuery(options.query, options.literal, options.caseSensitive);
+  const found = options.cursor ? undefined : searchScripts(scripts, query, { ...options, limit: 1000 });
+  const entries = found?.matches.flatMap(({ script, blocks }) => blocks.map(block => ({ path: script.path, debugId: script.debugId, block })));
+  const page = pageResults(options, entries);
+  const text = `${page.entries.length} match(es) on this page, ${page.total} in this snapshot${found?.limited ? " (search cap reached)" : ""}\n\n` + page.entries.map(entry => `[${entry.path || entry.debugId}]\n${entry.block}`).join("\n\n---\n\n") + (page.nextCursor ? `\n\nContinue with cursor=${page.nextCursor}` : "");
+  return { text, data: { matches: page.entries, total: page.total, hasMore: page.hasMore, nextCursor: page.nextCursor, searchLimited: found?.limited ?? false } };
+}
+
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "script-grep",
     {
       title: "Grep across all scripts in the game",
@@ -147,9 +158,11 @@ export default function register(server: McpServer): void {
           .describe(
             "Search pattern (JavaScript RegExp syntax). Set literal=true for an exact string match."
           ),
+        cursor: z.string().optional().describe("Continue a search snapshot with the same clientId and agentId. Cursors expire after two minutes."),
         limit: z
           .number()
-          .describe("Maximum number of scripts to return results from (default: 10)")
+          .int().min(1).max(50)
+          .describe("Maximum matching blocks per page (default: 10, max: 50). Pages also have a character budget.")
           .optional()
           .default(10),
         contextLines: z
@@ -189,6 +202,7 @@ export default function register(server: McpServer): void {
       if (isSecondaryRelay()) {
         return relayToolToApi("script-grep", {
           query: options.query,
+          cursor: options.cursor,
           limit: options.limit,
           contextLines: options.contextLines,
           maxMatchesPerScript: options.maxMatchesPerScript,
@@ -213,24 +227,22 @@ export default function register(server: McpServer): void {
       const indexResult = await fetchScriptSearchIndex({ allowIncomplete: true });
       if (!indexResult.ok) return indexResult.response;
 
-      const { matches, totalMatches, limited } = searchScripts(
-        indexResult.index.scripts,
-        regex,
-        options
-      );
+      const found = grepScripts(indexResult.index.scripts, options);
 
       const index = indexResult.index;
       const syncNote = index.hasFinishedMapping
         ? ""
         : ` (partial index: ${index.mappedSources}/${index.sourcesToMap} scripts uploaded)`;
 
-      return toolTextResponse(
-        clientStampPrefix() + formatResults(totalMatches, matches, limited, syncNote),
+      const result = toolTextResponse(
+        clientStampPrefix() + found.text + syncNote,
         {
           maxOutputChars: options.maxOutputChars,
           truncationHint: "Rerun script-grep with a narrower query, lower limit, or lower maxResults.",
         }
       );
+      result.structuredContent = { data: { ...found.data, partialIndex: !index.hasFinishedMapping } };
+      return result;
     }
   );
 }

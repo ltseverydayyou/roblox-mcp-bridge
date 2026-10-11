@@ -1,3 +1,4 @@
+import { requestContext } from "../bridge/request-context.js";
 import {
   GetResponseOfIdFromClient,
   SendArbitraryDataToClient,
@@ -90,8 +91,10 @@ export async function relayToolToApi(
     const resp = await fetch(toolUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: requestContext()?.signal,
       body: JSON.stringify({
         type,
+        agentId: requestContext()?.agentId,
         ...(activeClientId ? { clientId: activeClientId } : {}),
         ...params,
       }),
@@ -105,7 +108,9 @@ export async function relayToolToApi(
 
     // Immediate result
     if (data.result !== undefined) {
-      return toolTextResponse(String(data.result), outputOptions);
+      const result = toolTextResponse(String(data.result), outputOptions);
+      if (data.data !== undefined) result.structuredContent = { data: data.data };
+      return result;
     }
 
     // Progress-job based (semantic search/index)
@@ -116,7 +121,7 @@ export async function relayToolToApi(
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 1000));
 
-        const progressResp = await fetch(progressUrl);
+        const progressResp = await fetch(progressUrl, { signal: requestContext()?.signal });
         const job = (await progressResp.json()) as Record<string, unknown>;
 
         if (job.status === "done") {
@@ -139,6 +144,7 @@ export async function relayToolToApi(
 export interface ToolTextResponse {
   [x: string]: unknown;
   content: { type: "text"; text: string }[];
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
 
@@ -247,7 +253,7 @@ export interface SendAndWaitOptions {
 export async function sendAndWait(options: SendAndWaitOptions): Promise<ToolTextResponse> {
   const callId = SendArbitraryDataToClient(
     options.type,
-    options.data,
+    { ...options.data, deadlineAt: Date.now() + (options.timeoutMs ?? 15000) },
     undefined,
     getActiveClientId()
   );
@@ -255,12 +261,13 @@ export async function sendAndWait(options: SendAndWaitOptions): Promise<ToolText
   if (callId === null) return NO_CLIENT_ERROR;
   if (callId === "INVALID_CLIENT") return INVALID_CLIENT_ERROR;
 
-  const response = await GetResponseOfIdFromClient(callId, options.timeoutMs);
+  const response = await GetResponseOfIdFromClient(callId, options.timeoutMs, requestContext()?.signal);
 
   const failureField = options.failureField ?? "output";
 
   const isFailure =
     response === undefined ||
+    (response.data as { state?: string } | undefined)?.state === "failed" ||
     (failureField === "error"
       ? response.error !== undefined
       : response.output === undefined);
@@ -269,7 +276,7 @@ export async function sendAndWait(options: SendAndWaitOptions): Promise<ToolText
     const text =
       options.failureMessage?.(response) ??
       `Failed to ${options.type}. Response: ${JSON.stringify(response)}`;
-    return toolTextResponse(
+    const result = toolTextResponse(
       text,
       {
         maxOutputChars: options.maxOutputChars,
@@ -277,15 +284,16 @@ export async function sendAndWait(options: SendAndWaitOptions): Promise<ToolText
       },
       true
     );
+    result.structuredContent = { data: response.data ?? { code: response.code ?? "TOOL_ERROR", error: response.error ?? text } };
+    return result;
   }
 
   const text =
     options.successMessage?.(response) ?? (response.output as string);
   const stamped = options.stampClient ? clientStampPrefix() + text : text;
-  return toolTextResponse(stamped, {
-    maxOutputChars: options.maxOutputChars,
-    truncationHint: options.truncationHint,
-  });
+  const result = toolTextResponse(stamped, { maxOutputChars: options.maxOutputChars, truncationHint: options.truncationHint });
+  if (response.data !== undefined) result.structuredContent = { data: response.data };
+  return result;
 }
 
 export interface FireAndForgetOptions {
@@ -298,16 +306,8 @@ export interface FireAndForgetOptions {
  * Dispatch a request without waiting for a response.
  * Returns a success message once the request has been queued/sent.
  */
-export function sendFireAndForget(options: FireAndForgetOptions): ToolTextResponse {
-  const callId = SendArbitraryDataToClient(
-    options.type,
-    options.data,
-    undefined,
-    getActiveClientId()
-  );
-
-  if (callId === null) return NO_CLIENT_ERROR;
-  if (callId === "INVALID_CLIENT") return INVALID_CLIENT_ERROR;
-
-  return { content: [{ type: "text", text: options.successMessage }] };
+export async function sendFireAndForget(options: FireAndForgetOptions): Promise<ToolTextResponse> {
+  const result = await sendAndWait({ type: options.type, data: options.data });
+  if (!result.isError) result.content.unshift({ type: "text", text: options.successMessage.replace("executed", "staged for execution") });
+  return result;
 }

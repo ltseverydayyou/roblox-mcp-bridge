@@ -3,10 +3,13 @@ import {
   relayClients,
   relayRequestOrigin,
   requestToClientId,
-  SendToClient,
+  cancelRequest,
+  SendArbitraryDataToClient,
+  BridgeError,
 } from "../../bridge/handlers/shared/communication.js";
 import {
   formatActiveClientListForTool,
+  getActiveClients,
   resolveTargetClient,
 } from "../../bridge/handlers/shared/registry.js";
 
@@ -25,12 +28,19 @@ export function WS(ws: WebSocket): void {
     try {
       const message: RelayMessage = JSON.parse(rawData.toString());
 
+      if (message.type === "cancel-request") {
+        const id = String(message.cancelId ?? "");
+        if (relayRequestOrigin.get(id) === ws) cancelRequest(id);
+        return;
+      }
+
       // Relay-level request handled directly by the primary.
       if (message.type === "list-clients" && message.id) {
         ws.send(
           JSON.stringify({
             id: message.id,
             output: formatActiveClientListForTool(),
+            data: { clients: getActiveClients().map(({ ws, pendingHttpCommands, pendingPollResolve, ...client }) => client) },
           })
         );
         return;
@@ -63,6 +73,10 @@ export function WS(ws: WebSocket): void {
         return;
       }
 
+      if (message.id && requestToClientId.has(message.id)) {
+        ws.send(JSON.stringify({ id: message.id, error: "This request ID is already in flight.", code: "DUPLICATE_REQUEST" }));
+        return;
+      }
       if (message.id) {
         relayRequestOrigin.set(message.id, ws);
       }
@@ -74,8 +88,11 @@ export function WS(ws: WebSocket): void {
 
       const target = resolveTargetClient(targetClientId);
       if (target) {
-        if (message.id) requestToClientId.set(message.id, target.clientId);
-        SendToClient(target, JSON.stringify(message));
+        try { SendArbitraryDataToClient(String(message.type), message, message.id, target.clientId); }
+        catch (error) {
+          if (message.id) relayRequestOrigin.delete(message.id);
+          ws.send(JSON.stringify({ id: message.id, error: String(error), code: error instanceof BridgeError ? error.code : "SEND_FAILED" }));
+        }
       } else if (message.id) {
         relayRequestOrigin.delete(message.id);
         ws.send(
@@ -95,7 +112,7 @@ export function WS(ws: WebSocket): void {
     relayClients.delete(ws);
     console.error(`[Primary] Relay client disconnected. Total: ${relayClients.size}`);
     for (const [id, origin] of relayRequestOrigin.entries()) {
-      if (origin === ws) relayRequestOrigin.delete(id);
+      if (origin === ws) cancelRequest(id);
     }
   });
 

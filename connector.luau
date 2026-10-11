@@ -165,6 +165,59 @@ local function SafeFullName(instance)
     return ok and value or tostring(instance)
 end
 
+local function SerializeData(value, depth, seen, budget)
+    depth = depth or 0
+    budget = budget or { entries = 600, chars = 20000 }
+    budget.entries -= 1
+    if budget.entries < 0 or budget.chars < 0 then return { truncated = true, reason = "budget" } end
+    local kind = typeof(value)
+    if kind == "Instance" then
+        local ok, id = pcall(function() return value:GetDebugId() end)
+        return { type = "Instance", path = SafeFullName(value), debugId = ok and id or nil, className = value.ClassName }
+    elseif kind == "Vector3" then return { type = kind, x = value.X, y = value.Y, z = value.Z }
+    elseif kind == "Vector2" then return { type = kind, x = value.X, y = value.Y }
+    elseif kind == "Color3" then return { type = kind, r = value.R, g = value.G, b = value.B }
+    elseif kind == "CFrame" then return { type = kind, components = { value:GetComponents() } }
+    elseif kind == "UDim" then return { type = kind, scale = value.Scale, offset = value.Offset }
+    elseif kind == "UDim2" then return { type = kind, x = { scale = value.X.Scale, offset = value.X.Offset }, y = { scale = value.Y.Scale, offset = value.Y.Offset } }
+    elseif kind == "EnumItem" then return { type = kind, name = value.Name, enum = tostring(value.EnumType), value = value.Value }
+    elseif kind == "number" then return value == value and math.abs(value) < math.huge and value or tostring(value)
+    elseif kind == "boolean" or kind == "nil" then return value
+    elseif kind == "string" then
+        local text = #value > 2000 and value:sub(1, 2000) .. "…" or value
+        budget.chars -= #text
+        return text
+    elseif kind ~= "table" then return { type = kind, value = tostring(value) } end
+    if depth >= 8 then return { truncated = true, reason = "depth" } end
+    seen = seen or {}
+    if seen[value] then return { truncated = true, reason = "cycle" } end
+    seen[value] = true
+    local out = {}
+    local array = true
+    for key in value do if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or key > #value then array = false break end end
+    if array then
+        for i = 1, math.min(#value, 150) do
+            if budget.entries <= 0 or budget.chars <= 0 then table.insert(out, { truncated = true, reason = "budget" }) break end
+            out[i] = SerializeData(value[i], depth + 1, seen, budget)
+        end
+        if #value > 150 then table.insert(out, { truncated = true, reason = "entries" }) end
+    else
+        local keys = {}
+        for key in value do table.insert(keys, key) end
+        table.sort(keys, function(a, b)
+            local at, bt = type(value[a]) == "table", type(value[b]) == "table"
+            if at ~= bt then return not at end
+            return tostring(a) < tostring(b)
+        end)
+        for i, key in keys do
+            if i > 60 or budget.entries <= 0 or budget.chars <= 0 then out._truncated = true break end
+            out[tostring(key)] = SerializeData(value[key], depth + 1, seen, budget)
+        end
+    end
+    seen[value] = nil
+    return out
+end
+
 local function GetInstanceByDebugId(debugId)
     if typeof(debugId) ~= "string" or debugId == "" then return nil end
     local cached = InstanceByDebugId[debugId]
@@ -209,6 +262,20 @@ local function StoreRuntimeHandle(value, prefix)
     return handle
 end
 
+local CallableAliases = {
+    request = { "request", "http_request", "httprequest", "syn.request", "http.request", "fluxus.request" },
+    queue_on_teleport = { "queue_on_teleport", "queueonteleport", "syn.queue_on_teleport", "fluxus.queue_on_teleport" },
+    websocket = { "WebSocket.connect", "websocket.connect", "syn.websocket.connect", "websocket" },
+    setclipboard = { "setclipboard", "toclipboard" },
+    setthreadidentity = { "setthreadidentity", "setidentity", "set_thread_identity" },
+    getthreadidentity = { "getthreadidentity", "getidentity", "get_thread_identity" },
+    getreg = { "getreg", "getregistry", "debug.getregistry" },
+    getregistry = { "getregistry", "getreg", "debug.getregistry" },
+    getconstants = { "getconstants", "debug.getconstants" },
+    getupvalues = { "getupvalues", "debug.getupvalues" },
+    getprotos = { "getprotos", "debug.getprotos" },
+}
+
 local function ResolveCallable(name)
     local envs = {}
     if typeof(getgenv) == "function" then
@@ -220,8 +287,18 @@ local function ResolveCallable(name)
         if ok and typeof(env) == "table" then table.insert(envs, env) end
     end
     if typeof(_G) == "table" then table.insert(envs, _G) end
-    for _, env in ipairs(envs) do
-        if typeof(env[name]) == "function" then return env[name] end
+    for _, path in CallableAliases[name] or { name } do
+        for _, env in ipairs(envs) do
+            local ok, value = pcall(function()
+                local node = env
+                for part in path:gmatch("[^%.]+") do
+                    if typeof(node) ~= "table" then return nil end
+                    node = node[part]
+                end
+                return node
+            end)
+            if ok and typeof(value) == "function" then return value, path end
+        end
     end
     return nil
 end
@@ -428,10 +505,8 @@ local function StableValue(value)
 end
 
 --// Compatibility Check \\--
-local WebSocketAvailable = (
-    typeof(WebSocket) ~= "nil" and
-    typeof(WebSocket.connect) == "function"
-) and (getgenv().DisableWebSocket ~= true)
+local WebSocketConnect = ResolveCallable("websocket")
+local WebSocketAvailable = WebSocketConnect ~= nil and getgenv().DisableWebSocket ~= true
 
 --// Registration Info \\--
 local function GenerateSessionGuid()
@@ -550,6 +625,9 @@ local function GetRegistrationInfo()
         robloxVersion = GetRobloxVersion(),
         platform = GetPlatformName(),
         sessionId = GetStableClientSessionId(),
+        connectorVersion = "2.6.0",
+        protocolVersion = 2,
+        ready = false,
     }
 end
 
@@ -577,55 +655,44 @@ local BaseBridge = {}; do
     end
 
     function BaseBridge:HandleMessage(data)
-        if self.Callbacks[data.type] then
-            local success, result = pcall(function()
-                return self.Callbacks[data.type](data)
-            end)
-
-            if success and result == nil then
-                return nil
-            end
-
-            if not success then
-                return self:FormatResponse(result, data.id, true)
-            end
-
-            if self.RawCallbacks and self.RawCallbacks[data.type] then
-                return {
-                    output = tostring(result),
-                    success = true,
-                    id = data.id
-                }
-            end
-
-            return self:FormatResponse(result, data.id, false)
+        self.Replies = self.Replies or {}
+        self.ReplyOrder = self.ReplyOrder or {}
+        local old = self.Replies[data.id]
+        if old then return old end
+        if data.deadlineAt and DateTime.now().UnixTimestampMillis >= data.deadlineAt then
+            return self:FormatResponse("REQUEST_EXPIRED: command expired before execution", data.id, true)
         end
-        return nil
+        local callback = self.Callbacks[data.type]
+        if not callback then return self:FormatResponse("UNSUPPORTED_TOOL: " .. tostring(data.type), data.id, true) end
+        self.InFlight = self.InFlight or {}
+        if data.id and self.InFlight[data.id] then return self:FormatResponse("REQUEST_IN_PROGRESS: this command is already executing", data.id, true) end
+        if data.id then self.InFlight[data.id] = true end
+        local success, result = pcall(callback, data)
+        if data.id then self.InFlight[data.id] = nil end
+        local response
+        if not success then response = self:FormatResponse(result, data.id, true)
+        elseif self.RawCallbacks and self.RawCallbacks[data.type] then
+            local ok, decoded = pcall(HttpService.JSONDecode, HttpService, tostring(result))
+            response = { output = tostring(result), data = SerializeData(ok and decoded or result), success = true, id = data.id, clientId = self.ClientId }
+        else response = self:FormatResponse(result, data.id, false) end
+        if data.id then
+            self.Replies[data.id] = response
+            table.insert(self.ReplyOrder, data.id)
+            if #self.ReplyOrder > 200 then self.Replies[table.remove(self.ReplyOrder, 1)] = nil end
+        end
+        return response
     end
-    
+
     function BaseBridge:FormatResponse(message, id, isError)
         if isError then
-            return {
-                error = tostring(message),
-                success = false,
-                id = id
-            }
+            local text = tostring(message)
+            return { error = text, code = text:match("([A-Z_]+):") or "EXECUTOR_ERROR", success = false, id = id, clientId = self.ClientId }
         end
-        
         local output = SanitizeForOutput(message)
-        if typeof(output) ~= "table" then
-            output = { output }
-        end
-    
-        return {
-            output = LuaEncode(output, {
-                Prettify = false
-            }),
-            success = true,
-            id = id
-        }
+        if typeof(output) ~= "table" then output = { output } end
+        return { output = LuaEncode(output, { Prettify = false }), data = SerializeData(message), success = true, id = id, clientId = self.ClientId }
     end
-    
+
     function BaseBridge:IsAlive()
         local success, result = pcall(function()
             local response
@@ -691,7 +758,7 @@ local WebSocketBridge = setmetatable({}, {__index = BaseBridge}); do
         local wsConnection = nil
         local connectionThread = task.spawn(function()
             local success, result = pcall(function()
-                return WebSocket.connect("ws://" .. BridgeURL)
+                return WebSocketConnect("ws://" .. BridgeURL)
             end)
             if success then
                 wsConnection = result
@@ -1760,6 +1827,38 @@ local function WaitForBridgeClientId(Bridge)
     return nil
 end
 
+local PreviousAgent = getgenv().MCP_AgentRuntime
+local Agent = loadstring(game:HttpGet("http://" .. BridgeURL .. "/agent-runtime.luau"))()({
+    clean = SerializeData,
+    resolve = ResolveInstanceTarget,
+    callable = ResolveCallable,
+    players = Players,
+    logs = LogService,
+    input = VirtualInputManager,
+    id = function() return HttpService:GenerateGUID(false) end,
+    risk = function(data, source)
+        local methods = FindRiskyMethodsInSource(source)
+        if #methods > 0 then AssertRiskConfirmed(data, methods) end
+    end,
+    decode = function(value)
+        if type(value) ~= "table" then return value end
+        if value.type == "Vector3" then return Vector3.new(value.x, value.y, value.z) end
+        if value.type == "Vector2" then return Vector2.new(value.x, value.y) end
+        if value.type == "Color3" then return Color3.new(value.r, value.g, value.b) end
+        if value.type == "CFrame" then return CFrame.new(table.unpack(value.components)) end
+        if value.type == "UDim" then return UDim.new(value.scale, value.offset) end
+        if value.type == "UDim2" then return UDim2.new(value.x.scale, value.x.offset, value.y.scale, value.y.offset) end
+        if value.type == "EnumItem" then
+            local name = tostring(value.enum):gsub("^Enum%.", "")
+            return Enum[name][value.name]
+        end
+        return value
+    end,
+})
+
+if PreviousAgent then pcall(PreviousAgent.close) end
+getgenv().MCP_AgentRuntime = Agent
+
 --// Main Loop \\--
 while true do
     local success, Bridge = pcall(CreateBridge)
@@ -1787,13 +1886,26 @@ while true do
         end
     end
 
-    Bridge:BindToType("execute", function(data)
-        local riskyMethods = FindRiskyMethodsInSource(data.source)
-        if #riskyMethods > 0 then AssertRiskConfirmed(data, riskyMethods) end
-        task.defer(function()
-            setthreadidentity(8)
-            loadstring(data.source)()
-        end)
+    Bridge:BindToType("execute", function(data) return Agent.start(data, false) end)
+    Bridge:BindToType("run-script", function(data) return Agent.start(data, true) end)
+    Bridge:BindToType("get-job", function(data) return Agent.job(data) end)
+    Bridge:BindToType("cancel-job", function(data) data.operation = "cancel" return Agent.job(data) end)
+    Bridge:BindToType("list-jobs", function(data) return Agent.list(data) end)
+    Bridge:BindToType("list-running-scripts", function(data) return Agent.listScripts(data) end)
+    Bridge:BindToType("stop-script", function(data) return Agent.stop(data) end)
+    Bridge:BindToType("wait-for-instance", function(data) return Agent.wait(data, "instance") end)
+    Bridge:BindToType("wait-for-property", function(data) return Agent.wait(data, "property") end)
+    Bridge:BindToType("wait-for-gui", function(data) return Agent.wait(data, "gui") end)
+    Bridge:BindToType("wait-for-character", function(data) return Agent.wait(data, "character") end)
+    Bridge:BindToType("watch-events", function(data) return Agent.watch(data) end)
+    Bridge:BindToType("get-events", function(data) return Agent.events(data) end)
+    Bridge:BindToType("stop-watching", function(data) return Agent.unwatch(data) end)
+    Bridge:BindToType("interact", function(data) return Agent.interact(data) end)
+    Bridge:BindToType("get-connector-state", function()
+        local tools = {}
+        for name in Bridge.Callbacks do table.insert(tools, name) end
+        table.sort(tools)
+        return { ready = Bridge.Ready == true, connectorVersion = "2.6.0", protocolVersion = 2, sessionId = GetStableClientSessionId(), placeId = game.PlaceId, jobId = game.JobId, characterReady = Players.LocalPlayer and Players.LocalPlayer.Character ~= nil, supportedTools = tools }
     end)
 
     Bridge:BindToTypeRaw("get-console-output", function(data)
@@ -1975,6 +2087,11 @@ while true do
     end)
 
     Bridge:BindToType("search-instances", function(data)
+        if data.cursor then
+            local page = Agent.page(data)
+            page.results = page.entries page.entries = nil
+            return page
+        end
         local rootInstance
         if typeof(data.rootDebugId) == "string" and data.rootDebugId ~= "" then
             rootInstance = GetInstanceByDebugId(data.rootDebugId)
@@ -1984,11 +2101,10 @@ while true do
         end
         local instances = rootInstance:QueryDescendants(data.selector)
         
-        local limit = math.max(1, math.min(tonumber(data.limit) or 20, 100))
         local results = {}
         
         for i, instance in instances do
-            if i > limit then break end
+            if i > 5000 then break end
 
             local fullName = instance.Name
             pcall(function() fullName = instance:GetFullName() end)
@@ -2003,11 +2119,12 @@ while true do
             })
         end
         
-        return {
-            count = #instances,
-            limited = #instances > limit,
-            results = results
-        }
+        local page = Agent.page(data, results)
+        page.results = page.entries
+        page.entries = nil
+        page.totalMatched = #instances
+        page.truncated = #instances > 5000
+        return page
     end)
 
     Bridge:BindToType("inspect-instances", function(data)
@@ -2694,21 +2811,32 @@ while true do
             "setthreadidentity", "getthreadidentity", "queue_on_teleport", "gethiddenproperty", "sethiddenproperty",
         }
         local caps = {}
-        for _, name in ipairs(names) do caps[name] = ResolveCallable(name) ~= nil end
+        local resolved = {}
+        for _, name in ipairs(names) do
+            local fn, path = ResolveCallable(name)
+            caps[name] = fn ~= nil
+            if fn then resolved[name] = path end
+        end
         caps["debug.getconstants"] = GetDebugFunction("getconstants") ~= nil
         caps["debug.getupvalues"] = GetDebugFunction("getupvalues") ~= nil
         caps["debug.getupvalue"] = (typeof(debug) == "table" and typeof(debug.getupvalue) == "function")
         caps["debug.getregistry"] = (typeof(debug) == "table" and typeof(debug.getregistry) == "function")
         caps["debug.getprotos"] = GetDebugFunction("getprotos") ~= nil
-        caps.websocket = (typeof(WebSocket) == "table" and typeof(WebSocket.connect) == "function")
-            or ResolveCallable("websocket") ~= nil
+        local socket, socketPath = ResolveCallable("websocket")
+        caps.websocket = socket ~= nil
+        resolved.websocket = socketPath
         caps.filesystem = caps.writefile and caps.readfile and caps.isfile
         caps.drawing = (typeof(Drawing) == "table" and typeof(Drawing.new) == "function")
         local executorName, executorVersion = GetExecutorInfo()
         return {
             executor = executorName,
             version = executorVersion,
+            connectorVersion = "2.6.0",
+            protocolVersion = 2,
             capabilities = caps,
+            resolvedApis = resolved,
+            input = { keyboard = VirtualInputManager ~= nil or ResolveCallable("keypress") ~= nil, pointer = VirtualInputManager ~= nil, touch = VirtualInputManager ~= nil },
+            limits = { runningJobs = 32, retainedJobs = 200, managedScripts = 32, watches = 32, events = 500, pageSize = 50 },
             functionDiscovery = {
                 tool = "search-executor-functions",
                 description = "Search getgenv/getfenv/_G recursively for available executor functions without invoking them.",
@@ -3789,6 +3917,7 @@ while true do
         assert(typeof(firesignal) == "function", "Your executor does not support 'firesignal', which is required for this command.")
 
         local Signals = {"Activated", "MouseButton1Down", "MouseButton2Down", "MouseButton1Click", "MouseButton2Click"}
+        action = action or "Activated"
         
         if action then
             assert(table.find(Signals, action), "Invalid action provided. Valid actions are: " .. table.concat(Signals, ", "))
@@ -3804,6 +3933,17 @@ while true do
             message = "Successfully fired click signals on Button."
         }
     end)
+
+    Bridge.Ready = true
+    local ready = GetRegistrationInfo()
+    ready.ready = true
+    ready.supportedTools = {}
+    for name in Bridge.Callbacks do table.insert(ready.supportedTools, name) end
+    if Bridge.WebSocket then
+        Bridge.WebSocket:Send(HttpService:JSONEncode(ready))
+    else
+        ExecutorRequest({ Url = "http://" .. BridgeURL .. "/register", Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode(ready) })
+    end
 
     Bridge:WaitForDisconnect()
 

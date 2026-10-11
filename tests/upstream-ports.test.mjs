@@ -167,9 +167,9 @@ test("slow-provider load balancing never promotes built-in ahead of configured f
   assert.equal(results.some((result) => result.providerId === "builtin"), false);
 });
 
-test("connector only invokes built-in decompile when the server explicitly requests it", () => {
+test("connector respects the server flag that prevents built-in fallback", () => {
   const connector = fs.readFileSync(path.join(root, "connector.luau"), "utf8");
-  assert.match(connector, /if not source and needsBuiltin then/);
+  assert.match(connector, /if not source and not preventBuiltinFallback then/);
   assert.doesNotMatch(connector, /if not source then\s+local builtinSource/);
 });
 

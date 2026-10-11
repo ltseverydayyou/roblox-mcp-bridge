@@ -34,6 +34,10 @@ Use it to see connected Roblox clients, inspect scripts, run tools, view server 
 
 ## Tutorial
 
+Version 2.6 adds execution jobs, managed script cleanup, agent-specific client routing, typed results, search cursors, readiness waits, event watches and input tools. See [Agent workflows](docs/agent-workflows.md) for the tool lifecycle and examples. Stdio remains the default; desktop agents can opt into localhost Streamable HTTP using `node dist/index.js --transport http`.
+
+The Windows manager's **Copy loader** uses the same current generator as Android, with an embedded fallback. App update checks select stable Windows assets by their own EXE version, verify SHA-256 and size, and replace the EXE atomically with a backup and startup rollback.
+
 [![roblox-executor-mcp installation guide](http://img.youtube.com/vi/Tcy5RNf1TRc/0.jpg)](https://youtube.com/watch?v=Tcy5RNf1TRc)
 
 ## Prerequisites

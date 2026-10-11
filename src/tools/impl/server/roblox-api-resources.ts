@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { toolTextResponse } from "../../factory.js";
@@ -297,7 +298,7 @@ function formatResources(resources: RobloxApiResource[]): string {
 }
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "get-roblox-api-resources",
     {
       title: "Get Roblox API reference resources",
@@ -334,7 +335,7 @@ export default function register(server: McpServer): void {
     }
   );
 
-  server.registerTool(
+  registerBridgeTool(server,
     "fetch-roblox-api-reference",
     {
       title: "Fetch Roblox API reference",

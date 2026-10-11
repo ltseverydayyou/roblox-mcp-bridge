@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import crypto from "crypto";
 import { WebSocket } from "ws";
@@ -12,7 +13,7 @@ import { toolTextResponse } from "../../factory.js";
 import { NO_CLIENT_ERROR } from "../../errors.js";
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "set-active-client",
     {
       title: "Set active Roblox client",

@@ -41,10 +41,10 @@ namespace RobloxMcpWebManager
         private bool managerUpdateChecked;
         private string lastSourceNotificationKey = "";
         private string lastManagerNotificationKey = "";
-        private string latestManagerVersion = "";
-        private string latestManagerDownloadUrl = "";
-        private string latestManagerSha256 = "";
-        private long latestManagerSize;
+        private readonly SemaphoreSlim updateGate = new SemaphoreSlim(1, 1);
+        private ManagerRelease managerRelease;
+        private DateTime updateCheckedAt = DateTime.MinValue;
+        private bool updateInstalling;
         private bool closing;
 
         [DllImport("user32.dll")]
@@ -300,6 +300,10 @@ namespace RobloxMcpWebManager
                 switch (action)
                 {
                     case "ready":
+                        string startupReady = Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_STARTUP_READY");
+                        if (!String.IsNullOrWhiteSpace(startupReady) && String.Equals(Path.GetDirectoryName(Path.GetFullPath(startupReady)), configDir, StringComparison.OrdinalIgnoreCase))
+                            File.WriteAllText(startupReady, GetInstalledVersion(), new UTF8Encoding(false));
+                        ReportUpdateResult();
                         SendConfig();
                         SendStatus();
                         _ = CheckManagerUpdateAsync();
@@ -312,7 +316,7 @@ namespace RobloxMcpWebManager
                     case "startBridge": _ = StartBridgeAsync(); break;
                     case "stopBridge": _ = StopBridgeAsync(false); break;
                     case "reloadBridge": _ = ReloadBridgeAsync(); break;
-                    case "copyLoader": CopyLoader(); break;
+                    case "copyLoader": _ = CopyLoaderAsync(); break;
                     case "openDashboard": OpenDashboard(); break;
                     case "openGithub": OpenExternal("https://github.com/ltseverydayyou/roblox-mcp-bridge"); break;
                     case "openRelease": OpenExternal("https://github.com/ltseverydayyou/roblox-mcp-bridge/releases/latest"); break;
@@ -465,183 +469,158 @@ namespace RobloxMcpWebManager
             });
         }
 
-        private async Task CheckManagerUpdateAsync(bool manual = false)
+        private sealed class UpdateClient : WebClient
         {
-            if (managerUpdateChecked && !manual) return;
-            managerUpdateChecked = true;
-            if (manual) Toast("Checking for Roblox MCP Manager updates...", "info", "info");
+            public int TimeoutMs = 20000;
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                var request = base.GetWebRequest(address);
+                request.Timeout = TimeoutMs;
+                var http = request as HttpWebRequest;
+                if (http != null) http.ReadWriteTimeout = TimeoutMs;
+                return request;
+            }
+        }
 
-            await Task.Run(() => {
-                try
-                {
-                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                    using (var client = new WebClient())
-                    {
-                        string installed = GetInstalledVersion();
-                        client.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
-                        client.Headers[HttpRequestHeader.UserAgent] = "RobloxMcpManager/" + installed;
-                        client.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
-                        client.Headers[HttpRequestHeader.CacheControl] = "no-cache, no-store, max-age=0";
-                        client.Headers[HttpRequestHeader.Pragma] = "no-cache";
-                        string releaseUrl = "https://api.github.com/repos/ltseverydayyou/roblox-mcp-bridge/releases/latest?manager_check=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        string releaseJson = client.DownloadString(releaseUrl);
-                        var release = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(releaseJson);
-                        string tag = release.ContainsKey("tag_name") ? Convert.ToString(release["tag_name"]) : "";
-                        string latest = tag.TrimStart('v', 'V');
-                        bool newerVersion = IsVersionNewer(latest, installed);
-                        bool sameVersionAssetRefresh = false;
-                        latestManagerVersion = latest;
-                        latestManagerDownloadUrl = "";
-                        latestManagerSha256 = "";
-                        latestManagerSize = 0;
+        private UpdateClient ReleaseClient(int timeout = 20000)
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var client = new UpdateClient { TimeoutMs = timeout };
+            client.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            client.Headers[HttpRequestHeader.UserAgent] = "RobloxMcpManager/" + GetInstalledVersion();
+            client.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
+            client.Headers[HttpRequestHeader.CacheControl] = "no-cache, no-store, max-age=0";
+            client.Headers[HttpRequestHeader.Pragma] = "no-cache";
+            return client;
+        }
 
-                        if (release.ContainsKey("assets"))
-                        {
-                            object[] assets = release["assets"] as object[];
-                            Dictionary<string, object> chosen = null;
-                            string expectedName = "RobloxMcpManager-v" + latest + ".exe";
-                            if (assets != null)
-                            {
-                                foreach (object raw in assets)
-                                {
-                                    var asset = raw as Dictionary<string, object>;
-                                    if (asset == null) continue;
-                                    string name = asset.ContainsKey("name") ? Convert.ToString(asset["name"]) : "";
-                                    if (String.Equals(name, expectedName, StringComparison.OrdinalIgnoreCase)) { chosen = asset; break; }
-                                    if (chosen == null && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && name.IndexOf("RobloxMcpManager", StringComparison.OrdinalIgnoreCase) >= 0) chosen = asset;
-                                }
-                            }
-                            if (chosen != null)
-                            {
-                                string digest = chosen.ContainsKey("digest") ? Convert.ToString(chosen["digest"]) : "";
-                                latestManagerDownloadUrl = chosen.ContainsKey("browser_download_url") ? Convert.ToString(chosen["browser_download_url"]) : "";
-                                latestManagerSize = chosen.ContainsKey("size") ? Convert.ToInt64(chosen["size"]) : 0;
-                                if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) latestManagerSha256 = digest.Substring(7).Trim().ToLowerInvariant();
-                                if (String.Equals(latest, installed, StringComparison.OrdinalIgnoreCase) && latestManagerSha256.Length == 64 && !IsStandaloneHost())
-                                {
-                                    string localHash = Sha256File(GetManagerExecutablePath());
-                                    if (!String.IsNullOrWhiteSpace(localHash) && !String.Equals(latestManagerSha256, localHash, StringComparison.OrdinalIgnoreCase)) sameVersionAssetRefresh = true;
-                                }
-                            }
-                        }
-
-                        if (newerVersion || sameVersionAssetRefresh)
-                        {
-                            string notificationKey = latest + ":" + latestManagerSha256;
-                            string title = "Roblox MCP Manager update available";
-                            string message = newerVersion ? "Manager v" + latest + " is available." : "A refreshed v" + installed + " manager build is available.";
-                            if (manual)
-                            {
-                                lastManagerNotificationKey = notificationKey;
-                                Toast(message, "info", "warn", "Update app", "updateManager");
-                            }
-                            else if (!String.Equals(lastManagerNotificationKey, notificationKey, StringComparison.OrdinalIgnoreCase))
-                            {
-                                lastManagerNotificationKey = notificationKey;
-                                DeliverUpdateNotification(title, message, "Update app", "updateManager");
-                            }
-                        }
-                        else
-                        {
-                            lastManagerNotificationKey = "";
-                            if (manual) Toast("Roblox MCP Manager v" + installed + " is up to date.", "success", "ok");
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                    try
-                    {
-                        CheckManagerUpdateFromPublicRelease(manual);
-                    }
-                    catch (Exception fallbackEx)
-                    {
-                        managerUpdateChecked = false;
-                        if (manual) Toast("Manager update check failed: " + fallbackEx.Message, "error", "error");
-                    }
-                }
+        private void SendManagerUpdate(string state, string message, ManagerRelease release = null, double progress = 0)
+        {
+            Send(new Dictionary<string, object> {
+                ["type"] = "managerUpdate", ["state"] = state, ["message"] = message,
+                ["installed"] = GetInstalledVersion(), ["latest"] = release == null ? "" : release.Version,
+                ["canInstall"] = state == "available" && release != null, ["progress"] = progress
             });
         }
 
-        private void CheckManagerUpdateFromPublicRelease(bool manual)
+        private bool HasManagerUpdate(ManagerRelease release)
         {
-            string installed = GetInstalledVersion();
-            string latest = ResolveLatestManagerVersionFromPublicRelease();
-            if (String.IsNullOrWhiteSpace(latest)) throw new InvalidOperationException("GitHub did not return a latest manager release.");
-
-            latestManagerVersion = latest;
-            string expectedName = "RobloxMcpManager-v" + latest + ".exe";
-            string releaseBase = "https://github.com/ltseverydayyou/roblox-mcp-bridge/releases/download/v" + latest + "/";
-            latestManagerDownloadUrl = releaseBase + expectedName;
-            latestManagerSha256 = DownloadManagerSha256(releaseBase + expectedName + ".sha256");
-            latestManagerSize = 0;
-
-            bool newerVersion = IsVersionNewer(latest, installed);
-            bool sameVersionAssetRefresh = false;
-            if (String.Equals(latest, installed, StringComparison.OrdinalIgnoreCase) && !IsStandaloneHost())
-            {
-                string localHash = Sha256File(GetManagerExecutablePath());
-                sameVersionAssetRefresh = !String.IsNullOrWhiteSpace(localHash)
-                    && !String.Equals(latestManagerSha256, localHash, StringComparison.OrdinalIgnoreCase);
-            }
-
-            if (newerVersion || sameVersionAssetRefresh)
-            {
-                string notificationKey = latest + ":" + latestManagerSha256;
-                string title = "Roblox MCP Manager update available";
-                string message = newerVersion ? "Manager v" + latest + " is available." : "A refreshed v" + installed + " manager build is available.";
-                if (manual)
-                {
-                    lastManagerNotificationKey = notificationKey;
-                    Toast(message, "info", "warn", "Update app", "updateManager");
-                }
-                else if (!String.Equals(lastManagerNotificationKey, notificationKey, StringComparison.OrdinalIgnoreCase))
-                {
-                    lastManagerNotificationKey = notificationKey;
-                    DeliverUpdateNotification(title, message, "Update app", "updateManager");
-                }
-            }
-            else
-            {
-                lastManagerNotificationKey = "";
-                if (manual) Toast("Roblox MCP Manager v" + installed + " is up to date.", "success", "ok");
-            }
+            if (release == null) return false;
+            int comparison = ManagerUpdate.CompareVersions(release.Version, GetInstalledVersion());
+            if (comparison < 0) return false;
+            if (comparison > 0) return true;
+            string local = Sha256File(GetManagerExecutablePath());
+            return !IsStandaloneHost() && IsSha256(local) && !String.Equals(local, release.Sha256, StringComparison.OrdinalIgnoreCase);
         }
 
-        private string ResolveLatestManagerVersionFromPublicRelease()
+        private async Task CheckManagerUpdateAsync(bool manual = false)
         {
-            var request = (HttpWebRequest)WebRequest.Create("https://github.com/ltseverydayyou/roblox-mcp-bridge/releases/latest");
-            request.Method = "HEAD";
-            request.AllowAutoRedirect = false;
-            request.UserAgent = "RobloxMcpManager/" + GetInstalledVersion();
-            request.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
-            request.Headers[HttpRequestHeader.CacheControl] = "no-cache, no-store, max-age=0";
-            request.Headers[HttpRequestHeader.Pragma] = "no-cache";
-
-            using (var response = (HttpWebResponse)request.GetResponse())
+            if (closing || updateInstalling) return;
+            if (!manual && managerUpdateChecked && DateTime.UtcNow - updateCheckedAt < TimeSpan.FromMinutes(15)) return;
+            if (!await updateGate.WaitAsync(0)) { if (manual) Toast("An app update operation is already running.", "info", "info"); return; }
+            try
             {
-                string location = response.Headers[HttpResponseHeader.Location] ?? "";
-                const string marker = "/releases/tag/";
-                int index = location.LastIndexOf(marker, StringComparison.OrdinalIgnoreCase);
-                if (index < 0) throw new InvalidOperationException("GitHub latest-release redirect did not include a release tag.");
-                string tag = location.Substring(index + marker.Length).Trim().TrimEnd('/');
-                return Uri.UnescapeDataString(tag).TrimStart('v', 'V');
+                SendManagerUpdate("checking", "Checking manager releases...");
+                ManagerRelease release = await Task.Run(() => FetchManagerRelease());
+                if (closing) return;
+                managerRelease = release;
+                managerUpdateChecked = true;
+                updateCheckedAt = DateTime.UtcNow;
+                if (HasManagerUpdate(release))
+                {
+                    bool newerVersion = IsVersionNewer(release.Version, GetInstalledVersion());
+                    bool sameVersionAssetRefresh = !newerVersion;
+                    string message = sameVersionAssetRefresh ? "A refreshed v" + release.Version + " app build is available." : "Manager v" + release.Version + " is available.";
+                    SendManagerUpdate("available", message, release);
+                    string key = release.Version + ":" + release.Sha256;
+                    if (manual) Toast(message, "info", "warn", "Update app", "updateManager");
+                    else if (lastManagerNotificationKey != key) DeliverUpdateNotification("Roblox MCP Manager update available", message, "Update app", "updateManager");
+                    lastManagerNotificationKey = key;
+                }
+                else
+                {
+                    lastManagerNotificationKey = "";
+                    string message = release == null ? "No published Windows manager build is available." : "Manager v" + GetInstalledVersion() + " is current.";
+                    SendManagerUpdate("current", message, release);
+                    if (manual) Toast(message, "success", "ok");
+                }
+            }
+            catch (Exception error)
+            {
+                managerRelease = null;
+                managerUpdateChecked = false;
+                SendManagerUpdate("error", "App update check failed: " + error.Message);
+                if (manual) Toast("Manager update check failed: " + error.Message, "error", "error");
+            }
+            finally { updateGate.Release(); }
+        }
+
+        private ManagerRelease FetchManagerRelease()
+        {
+            try
+            {
+                using (var client = ReleaseClient())
+                {
+                    string url = "https://api.github.com/repos/ltseverydayyou/roblox-mcp-bridge/releases?per_page=30&manager_check=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    var releases = new JavaScriptSerializer().Deserialize<Dictionary<string, object>[]>(client.DownloadString(url));
+                    ManagerRelease best = null;
+                    foreach (var release in releases)
+                    {
+                        var asset = ManagerUpdate.SelectAsset(release);
+                        if (asset == null) continue;
+                        string version = ManagerUpdate.NormalizeVersion(Convert.ToString(release["tag_name"]));
+                        if (best != null && ManagerUpdate.CompareVersions(version, best.Version) <= 0) continue;
+                        string assetUrl = ManagerUpdate.ValidateAssetUrl(Convert.ToString(asset["browser_download_url"]), version);
+                        string digest = asset.ContainsKey("digest") ? Convert.ToString(asset["digest"]) : "";
+                        string hash = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest.Substring(7).Trim().ToLowerInvariant() : "";
+                        if (!IsSha256(hash)) hash = DownloadManagerSha256(assetUrl + ".sha256");
+                        long size = asset.ContainsKey("size") ? Convert.ToInt64(asset["size"]) : 0;
+                        best = new ManagerRelease(version, assetUrl, hash, size);
+                    }
+                    return best;
+                }
+            }
+            catch { return CheckManagerUpdateFromPublicRelease(); }
+        }
+
+        private ManagerRelease CheckManagerUpdateFromPublicRelease()
+        {
+            using (var client = ReleaseClient())
+            {
+                var feed = new System.Xml.XmlDocument { XmlResolver = null };
+                feed.LoadXml(client.DownloadString("https://github.com/ltseverydayyou/roblox-mcp-bridge/releases.atom?manager_check=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+                var ns = new System.Xml.XmlNamespaceManager(feed.NameTable);
+                ns.AddNamespace("a", "http://www.w3.org/2005/Atom");
+                ManagerRelease best = null;
+                int checkedCount = 0;
+                foreach (System.Xml.XmlNode entry in feed.SelectNodes("/a:feed/a:entry/a:link[@rel='alternate']", ns))
+                {
+                    if (++checkedCount > 20) break;
+                    string link = entry.Attributes["href"].Value;
+                    int marker = link.LastIndexOf("/releases/tag/", StringComparison.Ordinal);
+                    if (marker < 0) continue;
+                    string version;
+                    try { version = ManagerUpdate.NormalizeVersion(Uri.UnescapeDataString(link.Substring(marker + 14))); } catch { continue; }
+                    if (version.IndexOf('-') >= 0 || best != null && ManagerUpdate.CompareVersions(version, best.Version) <= 0) continue;
+                    string expectedName = "RobloxMcpManager-v" + version + ".exe";
+                    string url = ManagerUpdate.ValidateAssetUrl("https://github.com/ltseverydayyou/roblox-mcp-bridge/releases/download/v" + version + "/" + expectedName, version);
+                    try { best = new ManagerRelease(version, url, DownloadManagerSha256(url + ".sha256"), 0); }
+                    catch (WebException error) { var response = error.Response as HttpWebResponse; if (response == null || response.StatusCode != HttpStatusCode.NotFound) throw; }
+                }
+                if (best == null) throw new InvalidOperationException("No release with a verified Windows manager asset was found.");
+                return best;
             }
         }
 
         private string DownloadManagerSha256(string checksumUrl)
         {
-            using (var client = new WebClient())
+            using (var client = ReleaseClient())
             {
-                client.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
-                client.Headers[HttpRequestHeader.UserAgent] = "RobloxMcpManager/" + GetInstalledVersion();
-                client.Headers[HttpRequestHeader.CacheControl] = "no-cache, no-store, max-age=0";
-                client.Headers[HttpRequestHeader.Pragma] = "no-cache";
-                string separator = checksumUrl.IndexOf('?') >= 0 ? "&" : "?";
-                string text = client.DownloadString(checksumUrl + separator + "manager_check=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                string text = client.DownloadString(checksumUrl + "?manager_check=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 string[] parts = text.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                string hash = parts.Length > 0 ? parts[0].Trim().ToLowerInvariant() : "";
+                string hash = parts.Length > 0 ? parts[0].ToLowerInvariant() : "";
                 if (!IsSha256(hash)) throw new InvalidOperationException("The manager release checksum is missing or invalid.");
+                if (parts.Length > 1 && parts[1].TrimStart('*') != Path.GetFileName(new Uri(checksumUrl).AbsolutePath).Replace(".sha256", "")) throw new InvalidOperationException("The checksum belongs to a different release file.");
                 return hash;
             }
         }
@@ -655,64 +634,65 @@ namespace RobloxMcpWebManager
 
         private async Task InstallManagerUpdateAsync()
         {
-            string target = GetManagerExecutablePath();
-            if (IsStandaloneHost() && String.Equals(Path.GetFullPath(target), Path.GetFullPath(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase))
+            if (!await updateGate.WaitAsync(0)) { Toast("An app update operation is already running.", "info", "info"); return; }
+            updateInstalling = true;
+            string download = null;
+            try
             {
-                Toast("Open the packaged RobloxMcpManager.exe once before updating from a pinned host.", "error", "warn");
-                return;
+                string target = GetManagerExecutablePath();
+                if (IsStandaloneHost() && String.Equals(Path.GetFullPath(target), Path.GetFullPath(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Open the packaged manager EXE before installing an app update.");
+                ManagerRelease release = managerRelease;
+                if (release == null || DateTime.UtcNow - updateCheckedAt > TimeSpan.FromMinutes(15)) release = await Task.Run(() => FetchManagerRelease());
+                if (!HasManagerUpdate(release)) { SendManagerUpdate("current", "The installed manager is already current.", release); return; }
+                if (!IsSha256(release.Sha256)) throw new InvalidOperationException("No verified manager checksum is available.");
+                Directory.CreateDirectory(configDir);
+                download = Path.Combine(configDir, ".manager-update-" + Guid.NewGuid().ToString("N") + ".exe");
+                string staged = download;
+                SendManagerUpdate("downloading", "Downloading manager v" + release.Version + "...", release);
+                await Task.Run(() => {
+                    using (var client = ReleaseClient(120000)) client.DownloadFile(release.Url, staged);
+                    var info = new FileInfo(staged);
+                    if (!info.Exists || info.Length < 50000 || release.Size > 0 && info.Length != release.Size) throw new InvalidOperationException("The manager download size is invalid.");
+                    if (!String.Equals(Sha256File(staged), release.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("The manager SHA-256 verification failed.");
+                    using (var stream = File.OpenRead(staged)) { if (stream.ReadByte() != 0x4D || stream.ReadByte() != 0x5A) throw new InvalidOperationException("The verified download is not a Windows executable."); }
+                });
+                string script = Path.Combine(appDir, "manager-update.ps1");
+                if (!File.Exists(script)) throw new InvalidOperationException("The packaged update helper is missing.");
+                int parentPid = 0;
+                Int32.TryParse(Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_PARENT_PID"), out parentPid);
+                string planPath = Path.Combine(configDir, ".manager-update-plan-" + Guid.NewGuid().ToString("N") + ".json");
+                string backup = target + ".previous-v" + GetInstalledVersion() + "-" + Guid.NewGuid().ToString("N") + ".exe";
+                File.WriteAllText(planPath, new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
+                    ["target"] = target, ["download"] = download, ["backup"] = backup, ["sha256"] = release.Sha256, ["size"] = release.Size,
+                    ["version"] = release.Version, ["hostPid"] = Process.GetCurrentProcess().Id, ["parentPid"] = parentPid, ["report"] = Path.Combine(configDir, "manager-update-result.json"),
+                    ["startupReady"] = Path.Combine(configDir, ".manager-startup-" + Guid.NewGuid().ToString("N") + ".ready")
+                }), new UTF8Encoding(false));
+                string command = "& " + PsQuote(script) + " -PlanPath " + PsQuote(planPath);
+                string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
+                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand " + encoded) { UseShellExecute = false, CreateNoWindow = true };
+                Process process = Process.Start(psi);
+                if (process == null) throw new InvalidOperationException("The update helper could not start.");
+                process.Dispose();
+                download = null;
+                SendManagerUpdate("installing", "Verified update ready. Restarting manager...", release, 1);
+                Close();
             }
-            if (String.IsNullOrWhiteSpace(latestManagerDownloadUrl) || latestManagerSha256.Length != 64 || !File.Exists(target))
+            catch (Exception error) { SendManagerUpdate("error", "Manager update failed: " + error.Message); Toast("Manager update failed: " + error.Message, "error", "error"); }
+            finally { if (download != null) try { File.Delete(download); } catch { } updateInstalling = false; updateGate.Release(); }
+        }
+
+        private void ReportUpdateResult()
+        {
+            string path = Path.Combine(configDir, "manager-update-result.json");
+            if (!File.Exists(path)) return;
+            try
             {
-                managerUpdateChecked = false;
-                Toast("No verified manager update is ready to install yet. Checking again...", "info", "info");
-                await CheckManagerUpdateAsync();
-                return;
+                var result = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
+                bool success = result.ContainsKey("success") && Convert.ToBoolean(result["success"]);
+                Toast(Convert.ToString(result["message"]), success ? "success" : "error", success ? "ok" : "error");
+                File.Delete(path);
             }
-
-            Toast("Downloading and verifying Roblox MCP Manager v" + latestManagerVersion + "...", "info", "info");
-            await Task.Run(() => {
-                string download = Path.Combine(configDir, ".manager-update-" + Guid.NewGuid().ToString("N") + ".exe");
-                try
-                {
-                    Directory.CreateDirectory(configDir);
-                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                    using (var client = new WebClient())
-                    {
-                        client.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
-                        client.Headers[HttpRequestHeader.UserAgent] = "RobloxMcpManager/" + GetInstalledVersion();
-                        client.Headers[HttpRequestHeader.CacheControl] = "no-cache, no-store, max-age=0";
-                        client.Headers[HttpRequestHeader.Pragma] = "no-cache";
-                        client.DownloadFile(latestManagerDownloadUrl, download);
-                    }
-                    var info = new FileInfo(download);
-                    if (!info.Exists || info.Length < 50000) throw new InvalidOperationException("The downloaded manager is unexpectedly small.");
-                    if (latestManagerSize > 0 && info.Length != latestManagerSize) throw new InvalidOperationException("The manager download size does not match GitHub release metadata.");
-                    string hash = Sha256File(download);
-                    if (!String.Equals(hash, latestManagerSha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("The manager SHA-256 verification failed.");
-                    byte[] header = File.ReadAllBytes(download);
-                    if (header.Length < 2 || header[0] != 0x4D || header[1] != 0x5A) throw new InvalidOperationException("The verified download is not a Windows executable.");
-
-                    int parentPid = 0;
-                    Int32.TryParse(Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_PARENT_PID"), out parentPid);
-                    int hostPid = Process.GetCurrentProcess().Id;
-                    string backup = target + ".previous-v" + GetInstalledVersion() + "-" + Guid.NewGuid().ToString("N") + ".exe";
-                    string updater =
-                        "$ErrorActionPreference='Stop';" +
-                        "$hostPid=" + hostPid + ";$parentPid=" + parentPid + ";" +
-                        "foreach($pid in @($hostPid,$parentPid)){if($pid -gt 0){try{Wait-Process -Id $pid -Timeout 30 -ErrorAction SilentlyContinue}catch{}}};" +
-                        "$target=" + PsQuote(target) + ";$download=" + PsQuote(download) + ";$backup=" + PsQuote(backup) + ";" +
-                        "if(Test-Path -LiteralPath $target){Move-Item -LiteralPath $target -Destination $backup -Force};" +
-                        "Move-Item -LiteralPath $download -Destination $target -Force;Start-Process -FilePath $target";
-                    var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command " + Quote(updater)) { UseShellExecute=false, CreateNoWindow=true };
-                    Process.Start(psi);
-                    BeginInvoke(new Action(() => Close()));
-                }
-                catch (Exception ex)
-                {
-                    try { if (File.Exists(download)) File.Delete(download); } catch { }
-                    Toast("Manager update failed: " + ex.Message, "error", "error");
-                }
-            });
+            catch { }
         }
 
         private string GetManagerExecutablePath()
@@ -739,35 +719,24 @@ namespace RobloxMcpWebManager
 
         private string GetInstalledVersion()
         {
-            string env = Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_VERSION");
-            if (!String.IsNullOrWhiteSpace(env)) return env.TrimStart('v', 'V');
-
-            string runtimeName = new DirectoryInfo(appDir).Name;
-            if (runtimeName.StartsWith("v", StringComparison.OrdinalIgnoreCase))
+            try
             {
-                int dash = runtimeName.IndexOf('-');
-                string fromRuntime = dash > 1 ? runtimeName.Substring(1, dash - 1) : runtimeName.Substring(1);
-                Version runtimeVersion;
-                if (Version.TryParse(fromRuntime, out runtimeVersion)) return fromRuntime;
+                var info = FileVersionInfo.GetVersionInfo(GetManagerExecutablePath());
+                if (!String.IsNullOrWhiteSpace(info.ProductVersion)) return ManagerUpdate.NormalizeVersion(info.ProductVersion);
+                if (!String.IsNullOrWhiteSpace(info.FileVersion)) return ManagerUpdate.NormalizeVersion(info.FileVersion);
             }
-
+            catch { }
+            string env = Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_VERSION");
+            try { if (!String.IsNullOrWhiteSpace(env)) return ManagerUpdate.NormalizeVersion(env); } catch { }
             string name = Path.GetFileNameWithoutExtension(GetManagerExecutablePath()) ?? "";
             int marker = name.LastIndexOf("-v", StringComparison.OrdinalIgnoreCase);
-            if (marker >= 0 && marker + 2 < name.Length)
-            {
-                string fromName = name.Substring(marker + 2).Trim();
-                Version parsed;
-                if (Version.TryParse(fromName, out parsed)) return fromName;
-            }
-
+            try { if (marker >= 0) return ManagerUpdate.NormalizeVersion(name.Substring(marker + 2)); } catch { }
             return "0.0.0";
         }
 
         private static bool IsVersionNewer(string candidate, string current)
         {
-            Version a, b;
-            if (!Version.TryParse(candidate, out a) || !Version.TryParse(current, out b)) return false;
-            return a > b;
+            return ManagerUpdate.CompareVersions(candidate, current) > 0;
         }
 
         private static string Sha256File(string path)
@@ -967,12 +936,35 @@ namespace RobloxMcpWebManager
             Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command " + Quote(script), GetConfig("repository"), 10000);
         }
 
-        private void CopyLoader()
+        private async Task CopyLoaderAsync()
         {
-            string address = GetConfig("address"); if (address == "localhost:16384") address = "127.0.0.1:16384";
-            string loader = "getgenv().BridgeURL = \"" + address + "\"\r\n\r\nif getgenv().MCP_AutoReconnect then\r\n    return\r\nend\r\n\r\ngetgenv().MCP_AutoReconnect = true\r\n\r\nwhile getgenv().MCP_AutoReconnect do\r\n    local Success, Source = pcall(function()\r\n        return game:HttpGet(\"http://\" .. getgenv().BridgeURL .. \"/script.luau\")\r\n    end)\r\n\r\n    if not Success or type(Source) ~= \"string\" or Source == \"\" then\r\n        task.wait(2)\r\n        continue\r\n    end\r\n\r\n    local Bridge = loadstring(Source)\r\n    if not Bridge then\r\n        task.wait(2)\r\n        continue\r\n    end\r\n\r\n    getgenv().MCP_Loaded = false\r\n    pcall(Bridge)\r\n    getgenv().MCP_Loaded = false\r\n    task.wait(2)\r\nend";
-            Clipboard.SetText(loader);
-            Toast("Roblox loader copied to clipboard", "success", "ok");
+            try
+            {
+                string repo = GetConfig("repository"), address = GetConfig("address");
+                string script = Path.Combine(repo, "scripts", "export-loader.mjs");
+                string loader = await Task.Run(() => {
+                    if (File.Exists(script))
+                    {
+                        var result = Run("node.exe", Quote(script) + " --address " + Quote(address), repo, 10000);
+                        if (result.Code == 0 && result.Out.Contains("MCP_AutoReconnect")) return result.Out;
+                    }
+                    string path = Path.Combine(appDir, "loader.luau");
+                    if (!File.Exists(path)) throw new InvalidOperationException("The shared loader is missing. Repair the app installation.");
+                    string source = File.ReadAllText(path, Encoding.UTF8);
+                    Uri uri;
+                    string candidate = address.Contains("://") ? address : "http://" + address;
+                    if (!Uri.TryCreate(candidate, UriKind.Absolute, out uri) || (uri.Scheme != "http" && uri.Scheme != "https") || uri.AbsolutePath != "/" || !String.IsNullOrEmpty(uri.Query) || !String.IsNullOrEmpty(uri.Fragment) || !String.IsNullOrEmpty(uri.UserInfo)) throw new InvalidOperationException("Enter a host/IP and port in Setup.");
+                    string host = uri.Host == "localhost" ? "127.0.0.1" : uri.Host;
+                    string port = uri.IsDefaultPort ? "16384" : uri.Port.ToString();
+                    string first = "getgenv().BridgeURL = " + new JavaScriptSerializer().Serialize(host + ":" + port);
+                    int newline = source.IndexOf('\n');
+                    if (newline < 0) throw new InvalidOperationException("The packaged shared loader is invalid.");
+                    return first + source.Substring(newline);
+                });
+                Clipboard.SetText(loader);
+                Toast("Current Roblox loader copied to clipboard", "success", "ok");
+            }
+            catch (Exception error) { Toast("Could not copy loader: " + error.Message, "error", "error"); }
         }
 
         private void OpenDashboard() { OpenExternal("http://" + GetConfig("address") + "/"); }
@@ -1374,9 +1366,26 @@ namespace RobloxMcpWebManager
         private static string Quote(string s){return "\""+(s??"").Replace("\"","\\\"")+"\"";}
         private static string CleanError(ProcResult r){string s=String.IsNullOrWhiteSpace(r.Error)?r.Out:r.Error;return String.IsNullOrWhiteSpace(s)?"No output returned":s.Trim();}
 
-        private static ProcResult Run(string file,string args,string cwd,int timeout,Dictionary<string,string> env=null)
+        private static ProcResult Run(string file, string args, string cwd, int timeout, Dictionary<string, string> env = null)
         {
-            var r=new ProcResult(); try { var psi=new ProcessStartInfo(file,args){WorkingDirectory=String.IsNullOrWhiteSpace(cwd)?Environment.CurrentDirectory:cwd,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true}; if(env!=null)foreach(var kv in env)psi.EnvironmentVariables[kv.Key]=kv.Value; using(var p=new Process{StartInfo=psi}){p.Start();string o=p.StandardOutput.ReadToEnd(),e=p.StandardError.ReadToEnd();if(!p.WaitForExit(timeout)){try{p.Kill();}catch{}r.Code=-1;r.Error="Operation timed out";}else{r.Code=p.ExitCode;r.Out=o;r.Error=e;}} } catch(Exception ex){r.Code=-1;r.Error=ex.Message;} return r;
+            var result = new ProcResult();
+            try
+            {
+                var psi = new ProcessStartInfo(file, args) { WorkingDirectory = String.IsNullOrWhiteSpace(cwd) ? Environment.CurrentDirectory : cwd, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                if (env != null) foreach (var entry in env) psi.EnvironmentVariables[entry.Key] = entry.Value;
+                using (var process = new Process { StartInfo = psi })
+                {
+                    process.Start();
+                    Task<string> stdout = process.StandardOutput.ReadToEndAsync(), stderr = process.StandardError.ReadToEndAsync();
+                    if (!process.WaitForExit(timeout)) { try { process.Kill(); } catch { } result.Code = -1; result.Error = "Operation timed out"; }
+                    else result.Code = process.ExitCode;
+                    Task.WaitAll(new Task[] { stdout, stderr }, 5000);
+                    if (stdout.Status == TaskStatus.RanToCompletion) result.Out = stdout.Result;
+                    if (stderr.Status == TaskStatus.RanToCompletion && result.Code != -1) result.Error = stderr.Result;
+                }
+            }
+            catch (Exception error) { result.Code = -1; result.Error = error.Message; }
+            return result;
         }
     }
 

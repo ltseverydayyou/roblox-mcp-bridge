@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { BASE_URL, WS_PORT } from "../../../config.js";
@@ -9,7 +10,7 @@ import {
 } from "../../../platform/windows-screenshot.js";
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "list-roblox-windows",
     {
       title: "List visible Roblox windows",

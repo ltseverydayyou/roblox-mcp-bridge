@@ -1,3 +1,5 @@
+import { withRequestContext } from "../../../bridge/request-context.js";
+import { grepScripts } from "../../../tools/impl/inspection/script-grep.js";
 import type { IncomingMessage, ServerResponse } from "http";
 import {
   GetResponseOfIdFromClient,
@@ -134,8 +136,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
     const target = resolveTargetClient(clientId);
     if (!target) return jsonErr(res, "No active client found.");
 
-    // Set active client for this request
-    if (clientId) setActiveClientId(target.clientId);
+    return await withRequestContext({ clientId: target.clientId, agentId: String(params.agentId ?? "default") }, async () => {
 
     // ── Script Grep (server-side search) ──────────────────────────────────────
     if (type === "script-grep") {
@@ -152,65 +153,13 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
         return jsonErr(res, `Still receiving script sources (${index.mappedSources}/${index.sourcesToMap}). Try again later.`);
       }
 
-      const literal = params.literal === true;
-      const caseSensitive = params.caseSensitive !== false;
-      const limit = numberParam(params.limit, 10, 1, 100);
-      const contextLines = numberParam(params.contextLines, 1, 0, 10);
-      const maxMatchesPerScript = numberParam(params.maxMatchesPerScript, 3, 1, 50);
-      const maxResults = numberParam(params.maxResults, 30, 1, 1000);
-
-      let regex: RegExp;
-      try {
-        const pattern = literal ? query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : query;
-        regex = new RegExp(pattern, caseSensitive ? "" : "i");
-      } catch (e) {
-        return jsonErr(res, `Invalid regex: ${(e as Error).message}`);
-      }
-
-      const results: { path: string; matches: string[] }[] = [];
-      let totalMatches = 0;
-      let limited = false;
-
-      for (const script of index.scripts) {
-        if (results.length >= limit || totalMatches >= maxResults) {
-          limited = true;
-          break;
-        }
-        const lines = script.source.split(/\r?\n/);
-        const matches: string[] = [];
-
-        for (let i = 0; i < lines.length && matches.length < maxMatchesPerScript && totalMatches + matches.length < maxResults; i++) {
-          if (regex.test(lines[i] ?? "")) {
-            const start = Math.max(0, i - contextLines);
-            const end = Math.min(lines.length - 1, i + contextLines);
-            const block: string[] = [];
-            for (let j = start; j <= end; j++) {
-              block.push(`${j === i ? ">" : " "} ${j + 1}: ${lines[j] ?? ""}`);
-            }
-            matches.push(block.join("\n"));
-          }
-        }
-
-        if (matches.length > 0) {
-          totalMatches += matches.length;
-          results.push({
-            path: script.path || `<ScriptProxy: ${script.debugId}>`,
-            matches,
-          });
-          if (matches.length >= maxMatchesPerScript || totalMatches >= maxResults) limited = true;
-        }
-      }
-
-      const header = `${totalMatches} match(es) across ${results.length} script(s)${limited ? " (results limited)" : ""}`;
-      const body = results.map(r => `[${r.path}] ${r.matches.length} match(es)\n\n${r.matches.join("\n\n")}`).join("\n\n---\n\n");
-
-      return jsonOk(res, {
-        result: resultText(
-          header + (body ? "\n\n" + body : ""),
-          params,
-          "Rerun script-grep with a narrower query, lower limit, or lower maxResults."
-        ),
+      const found = grepScripts(index.scripts as any, {
+        query, cursor: typeof params.cursor === "string" ? params.cursor : undefined,
+        limit: numberParam(params.limit, 10, 1, 50), contextLines: numberParam(params.contextLines, 1, 0, 10),
+        maxMatchesPerScript: numberParam(params.maxMatchesPerScript, 3, 1, 50), maxResults: numberParam(params.maxResults, 30, 1, 1000),
+        literal: params.literal === true, caseSensitive: params.caseSensitive !== false,
       });
+      return jsonOk(res, { result: resultText(found.text, params), data: found.data });
     }
 
 
@@ -413,7 +362,9 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       const code = params.code as string;
       if (!code) return jsonErr(res, "Missing 'code' parameter.");
       const timeout = Math.min(Math.max(Number(params.timeout) || 15000, 1000), 120000);
-      data.source = `setthreadidentity(8);${code}`;
+      data.deadlineAt = Date.now() + timeout;
+      data.source = code;
+      data.threadContext = 8;
       if (params.userConfirmedRisk === true) data.userConfirmedRisk = true;
       const callId = SendArbitraryDataToClient(robloxType, data, undefined, target.clientId);
       if (!callId) return jsonErr(res, "Failed to dispatch to client.");
@@ -435,12 +386,15 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       if (Buffer.byteLength(code, "utf8") > MAX_DASHBOARD_EXECUTE_CODE_BYTES) {
         return jsonErr(res, "Execute Code input exceeds the 8 MiB limit.");
       }
-      data.source = `setthreadidentity(8);${code}`;
+      data.source = code;
+      data.threadContext = 8;
       if (params.userConfirmedRisk === true) data.userConfirmedRisk = true;
       const callId = SendArbitraryDataToClient(robloxType, data, undefined, target.clientId);
       if (!callId) return jsonErr(res, "Failed to dispatch to client.");
       if (callId === "INVALID_CLIENT") return jsonErr(res, "Invalid client.");
-      return jsonOk(res, { result: "Code dispatched to client." });
+      const response = await GetResponseOfIdFromClient(callId, 15000);
+      if (response.error) return jsonErr(res, response.error);
+      return jsonOk(res, { result: response.output ?? "Execution accepted.", data: response.data });
     }
 
     if (type === "search-instances") {
@@ -449,6 +403,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       data.selector = selector;
       data.root = params.root || "game";
       data.limit = numberParam(params.limit, 20, 1, 100);
+      data.cursor = params.cursor;
     } else if (type === "inspect-instances") {
       const targets = Array.isArray(params.targets)
         ? params.targets
@@ -498,16 +453,18 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       data.includeDescription = params.includeDescription === true;
     }
 
+    const responseTimeout = type === "recover-nil-scripts"
+      ? 120000
+      : (["search-runtime-objects", "search-loaded-modules", "inspect-connections", "remote-spy"].includes(type) ? 30000 : 15000);
+    data.deadlineAt = Date.now() + responseTimeout;
     const callId = SendArbitraryDataToClient(robloxType, data, undefined, target.clientId);
     if (!callId) return jsonErr(res, "Failed to dispatch to client.");
     if (callId === "INVALID_CLIENT") return jsonErr(res, "Invalid client.");
 
-    const responseTimeout = type === "recover-nil-scripts"
-      ? 120000
-      : (["search-runtime-objects", "search-loaded-modules", "inspect-connections", "remote-spy"].includes(type) ? 30000 : 15000);
     const response = await GetResponseOfIdFromClient(callId, responseTimeout);
     if (response.error) return jsonErr(res, response.error);
     return jsonOk(res, {
+      data: response.data,
       result: resultText(
         response.output ?? "No output returned.",
         params,
@@ -517,6 +474,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
 
 
 
+    });
   } catch (err) {
     jsonErr(res, `Tool execution failed: ${(err as Error).message || err}`);
   }

@@ -1,3 +1,4 @@
+import registerAgentRuntime from "./impl/execution/agent-runtime.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import registerSetActiveClient from "./impl/clients/set-active-client.js";
 import registerListClients from "./impl/clients/list-clients.js";
@@ -37,6 +38,7 @@ export function registerAllTools(server: McpServer): void {
 
   registerListClients(server);
 
+  registerAgentRuntime(server);
   registerExecute(server);
   registerExecuteFile(server);
   registerImportChatGptFiles(server);

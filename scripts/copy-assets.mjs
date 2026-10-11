@@ -8,6 +8,8 @@ const src = path.join(root, "src", "http", "assets");
 const dest = path.join(root, "dist", "http", "assets");
 const sharedSrc = path.join(root, "src", "shared");
 const sharedDest = path.join(root, "dist", "shared");
+fs.mkdirSync(path.join(root, "dist"), { recursive: true });
+fs.copyFileSync(path.join(root, "agent-runtime.luau"), path.join(root, "dist", "agent-runtime.luau"));
 
 if (!fs.existsSync(src)) {
   console.error(`[copy-assets] Source not found: ${src}`);

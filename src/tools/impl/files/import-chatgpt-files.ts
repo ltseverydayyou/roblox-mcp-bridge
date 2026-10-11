@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { stageOpenAIFile } from "../../../files/chatgpt-file.js";
@@ -6,7 +7,7 @@ import { maxOutputCharsSchema } from "../../schemas.js";
 import { openAIFileInputSchema } from "./file-schema.js";
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "import-chatgpt-files",
     {
       title: "Import files from ChatGPT",

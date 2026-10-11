@@ -21,6 +21,10 @@ interface RegisterMessage {
   robloxVersion?: string;
   platform?: string;
   sessionId?: string;
+  connectorVersion?: string;
+  protocolVersion?: number;
+  ready?: boolean;
+  supportedTools?: string[];
 }
 
 export function WS(ws: WebSocket): void {
@@ -43,6 +47,10 @@ export function WS(ws: WebSocket): void {
           robloxVersion: info.robloxVersion,
           platform: info.platform,
           sessionId: info.sessionId,
+          connectorVersion: info.connectorVersion,
+          protocolVersion: info.protocolVersion,
+          ready: info.ready,
+          supportedTools: info.supportedTools,
           transport: "ws",
           ws,
         });
@@ -50,7 +58,7 @@ export function WS(ws: WebSocket): void {
         return;
       }
 
-      handleRobloxResponse(data as RobloxResponse);
+      handleRobloxResponse(data as RobloxResponse, getClientIdByWs(ws));
     } catch (e) {
       console.error("[Primary] Error parsing Roblox WS message:", e);
     }

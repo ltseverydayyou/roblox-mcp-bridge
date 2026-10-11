@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { loadSemanticSettings, validateSemanticSettings } from "../../../semantic/settings.js";
@@ -55,7 +56,7 @@ function formatSemanticResults(
 }
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "semantic-search-scripts",
     {
       title: "Semantically search scripts in the game",

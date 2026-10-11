@@ -1,3 +1,4 @@
+import { takeHttpCommands } from "../../bridge/handlers/shared/communication.js";
 import type { IncomingMessage, ServerResponse } from "http";
 import { getClientById } from "../../bridge/handlers/shared/registry.js";
 import { HTTP_POLL_TIMEOUT } from "../../config.js";
@@ -25,8 +26,7 @@ export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
   client.lastHttpPoll = Date.now();
 
   if (client.pendingHttpCommands.length > 0) {
-    const commands = client.pendingHttpCommands;
-    client.pendingHttpCommands = [];
+    const commands = takeHttpCommands(client);
     sendCommands(res, commands);
     return;
   }

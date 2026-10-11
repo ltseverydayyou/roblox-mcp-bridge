@@ -310,8 +310,8 @@ test("Android MCP HTTP transport is enabled only in the embedded runtime and res
   assert.match(androidMcp, /StreamableHTTPServerTransport/);
   assert.match(androidMcp, /sessionIdGenerator: undefined/);
   assert.doesNotMatch(androidMcp, /const sessions = new Map/);
-  assert.match(androidMcp, /Stateless Android MCP accepts POST requests only/);
-  assert.match(androidMcp, /Request reached phone:/);
+  assert.match(androidMcp, /Stateless HTTP MCP accepts POST requests only/);
+  assert.match(androidMcp, /Request received:/);
   assert.match(androidMcp, /isLoopback\(req\.socket\.remoteAddress\)/);
   assert.match(androidMcp, /restricted to localhost/);
   assert.match(androidMcp, /oauth-protected-resource/);
@@ -416,7 +416,7 @@ test("GitHub Actions requires the established Android signing identity before pu
   assert.match(androidApkWorkflow, /debug\.keystore/);
   assert.match(androidApkWorkflow, /build-android-manager\.ps1/);
   assert.doesNotMatch(androidApkWorkflow, /-AllowSigningCertificateMismatch/);
-  assert.match(androidApkWorkflow, /gh release upload v2\.5\.0/);
+  assert.match(androidApkWorkflow, /gh release upload \$tag/);
   assert.match(androidApkWorkflow, /contents: write/);
   assert.match(buildAndroid, /SigningKeystore/);
 });

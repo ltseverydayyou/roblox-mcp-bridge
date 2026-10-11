@@ -15,6 +15,10 @@ interface RegisterBody {
   robloxVersion?: string;
   platform?: string;
   sessionId?: string;
+  connectorVersion?: string;
+  protocolVersion?: number;
+  ready?: boolean;
+  supportedTools?: string[];
 }
 
 export async function POST(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -33,6 +37,10 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       robloxVersion: info.robloxVersion,
       platform: info.platform,
       sessionId: info.sessionId,
+      connectorVersion: info.connectorVersion,
+      protocolVersion: info.protocolVersion,
+      ready: info.ready,
+      supportedTools: info.supportedTools,
       transport: "http",
     });
     res.writeHead(200, { "Content-Type": "application/json" });

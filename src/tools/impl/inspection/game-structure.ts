@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { describeResponse, sendAndWait } from "../../factory.js";
@@ -292,7 +293,7 @@ return output`;
 }
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "get-game-structure",
     {
       title: "Get a compact Roblox game structure snapshot",
@@ -324,7 +325,7 @@ export default function register(server: McpServer): void {
       })
   );
 
-  server.registerTool(
+  registerBridgeTool(server,
     "inspect-remotes",
     {
       title: "Inspect static Roblox remotes",
@@ -353,7 +354,7 @@ export default function register(server: McpServer): void {
       })
   );
 
-  server.registerTool(
+  registerBridgeTool(server,
     "inspect-interactions",
     {
       title: "Inspect Roblox interaction points",

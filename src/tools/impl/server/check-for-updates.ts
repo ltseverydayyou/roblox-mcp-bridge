@@ -1,10 +1,11 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { checkForUpdates } from "../../../update/checker.js";
 import { toolTextResponse } from "../../factory.js";
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "check-for-updates",
     {
       title: "Check Roblox MCP Bridge for updates",

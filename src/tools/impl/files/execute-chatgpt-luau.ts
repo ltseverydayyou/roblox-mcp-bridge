@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -81,7 +82,7 @@ export function isChatGptSandboxPathOnly(value: string): boolean {
 }
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "execute-chatgpt-luau",
     {
       title: "Execute a ChatGPT Luau file",
@@ -106,6 +107,7 @@ export default function register(server: McpServer): void {
             .optional()
             .describe("Display filename for source fallback, such as patched-script.luau."),
           threadContext: threadContextSchema,
+        idempotencyKey: z.string().min(1).max(100).optional().describe("Reuse this key when retrying the same execution; check its job before retrying."),
           userConfirmedRisk: z.boolean().optional().describe("Set true only after the user explicitly approves risky executor methods detected in the downloaded file."),
         })
         .refine((input) => Boolean(input.file) !== Boolean(input.source), {
@@ -121,7 +123,7 @@ export default function register(server: McpServer): void {
         "openai/fileParams": ["file"],
       },
     },
-    async ({ file, source: inlineSource, fileName, threadContext, userConfirmedRisk }) => {
+    async ({ file, source: inlineSource, fileName, threadContext, userConfirmedRisk, idempotencyKey }) => {
       try {
         if (inlineSource !== undefined && isChatGptSandboxPathOnly(inlineSource)) {
           return toolTextResponse(
@@ -174,7 +176,7 @@ export default function register(server: McpServer): void {
         );
         return sendFireAndForget({
           type: "execute",
-          data: { source: `setthreadidentity(${threadContext})\n${source}`, userConfirmedRisk: userConfirmedRisk === true },
+          data: { source, threadContext, userConfirmedRisk: userConfirmedRisk === true, idempotencyKey },
           successMessage:
             `Staged and executed file path: ${staged.localPath} (${staged.fileName}, ${bytes.length} bytes, ` +
             `source encoding ${decoded.encoding}, sha256=${staged.sha256}, thread context ${threadContext}).`,

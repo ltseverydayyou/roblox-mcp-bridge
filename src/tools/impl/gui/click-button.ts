@@ -1,9 +1,10 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { describeResponse, sendAndWait } from "../../factory.js";
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "click-button",
     {
       title: "Click a GuiButton",
@@ -15,7 +16,7 @@ export default function register(server: McpServer): void {
         action: z
           .string()
           .describe(
-            "The specific signal to fire (e.g., 'Activated', 'MouseButton1Click'). If omitted, fires all standard click signals."
+            "The specific signal to fire (e.g., 'Activated', 'MouseButton1Click'). If omitted, fires Activated once."
           )
           .optional(),
       }),

@@ -16,6 +16,10 @@ export interface RobloxClient {
   executorVersion?: string;
   robloxVersion?: string;
   platform?: string;
+  connectorVersion?: string;
+  protocolVersion?: number;
+  ready?: boolean;
+  supportedTools?: string[];
   transport: "ws" | "http";
   ws?: WebSocket;
   lastHttpPoll: number;
@@ -27,6 +31,9 @@ export interface RobloxResponse {
   id: string;
   output?: string;
   error?: string;
+  data?: unknown;
+  code?: string;
+  clientId?: string;
   [key: string]: unknown;
 }
 

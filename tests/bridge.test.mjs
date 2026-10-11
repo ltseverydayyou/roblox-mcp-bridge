@@ -126,7 +126,7 @@ test("the connector publishes script hierarchy metadata before source mapping", 
   assert.match(connector, /ReconcileScriptHierarchyMetadata = function/);
   assert.match(connector, /task\.delay\(0\.5, ReconcileScriptHierarchyMetadata/);
   assert.match(connector, /if IsCandidateScriptForMapping\(script\) then\s+QueueScriptForMapping\(script\)/);
-  assert.match(connector, /if not source and needsBuiltin then\s+local builtinSource, builtinLatencyMs = TryBuiltInDecompile\(script\)/);
+  assert.match(connector, /if not source and not preventBuiltinFallback then\s+local builtinSource, builtinLatencyMs = TryBuiltInDecompile\(script\)/);
   assert.match(connector, /source = normalizedSource or builtinSource/);
   assert.doesNotMatch(connector, /local ScriptsToMap = \{\}/);
   assert.match(connector, /task\.defer\(MappedSourceLimiter\.QueueOperation, MappedSourceLimiter, script\)/);
@@ -236,7 +236,7 @@ test("the Windows manager uses the dashboard WebView UI and verified native upda
   assert.match(host, /CheckManagerUpdateAsync/);
   assert.match(host, /case "ready":[\s\S]*?_ = CheckManagerUpdateAsync\(\);[\s\S]*?_ = CheckSourceAsync\(true\);/);
   assert.match(host, /InstallManagerUpdateAsync/);
-  assert.match(host, /latestManagerSha256/);
+  assert.match(host, /ManagerRelease managerRelease/);
   assert.match(host, /sameVersionAssetRefresh/);
   assert.match(host, /\["managerVersion"\]="v" \+ GetInstalledVersion\(\)/);
   assert.match(host, /\["mcpVersion"\]=version/);
@@ -244,14 +244,14 @@ test("the Windows manager uses the dashboard WebView UI and verified native upda
   assert.match(host, /LastIndexOf\("-v", StringComparison\.OrdinalIgnoreCase\)/);
   assert.match(host, /RequestCacheLevel\.NoCacheNoStore/);
   assert.match(host, /CheckManagerUpdateFromPublicRelease/);
-  assert.match(host, /ResolveLatestManagerVersionFromPublicRelease/);
-  assert.match(host, /releases\/latest/);
+  assert.match(host, /FetchManagerRelease/);
+  assert.match(host, /releases\?per_page=30/);
   assert.match(host, /DownloadManagerSha256/);
-  assert.match(host, /expectedName \+ "\.sha256"/);
+  assert.match(host, /assetUrl \+ "\.sha256"/);
   assert.match(host, /manager_check=/);
   assert.match(host, /CacheControl.*no-cache, no-store, max-age=0/s);
-  assert.match(host, /Sha256File\(download\)/);
-  assert.match(host, /header\[0\] != 0x4D/);
+  assert.match(host, /Sha256File\(staged\)/);
+  assert.match(host, /stream.ReadByte\(\) != 0x4D/);
   assert.match(host, /ROBLOX_MCP_MANAGER_PARENT_PID/);
   assert.match(host, /Windows\.UI\.Notifications\.ToastNotificationManager/);
   assert.match(host, /GetForegroundWindow/);

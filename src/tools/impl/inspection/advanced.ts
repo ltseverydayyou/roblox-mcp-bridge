@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { describeResponse, sendAndWait } from "../../factory.js";
@@ -10,7 +11,7 @@ const targetSchema = z.object({
 });
 
 function tool(server: McpServer, name: string, title: string, description: string, inputSchema: any, type = name) {
-  server.registerTool(name, { title, description, inputSchema }, async (input: any) =>
+  registerBridgeTool(server,name, { title, description, inputSchema }, async (input: any) =>
     sendAndWait({
       type,
       data: input,

@@ -6,7 +6,7 @@ import { readJsonBody } from "../body.js";
 export async function POST(req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
     const data = await readJsonBody<RobloxResponse>(req);
-    handleRobloxResponse(data);
+    handleRobloxResponse(data, data.clientId);
     res.writeHead(200);
     res.end("OK");
   } catch {

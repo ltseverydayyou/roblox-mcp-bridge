@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { MCP_HTTP_ENABLED, SERVER_HOST, WS_PORT } from "./config.js";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
@@ -13,9 +14,13 @@ installServerLogCapture();
 
 const server = createMcpServer();
 
-const transport = new StdioServerTransport();
-server.connect(transport);
-console.error(`[MCP] Server v${SERVER_VERSION} started via stdio (PID ${process.pid}).`);
+if (MCP_HTTP_ENABLED) {
+  console.error(`[MCP] Server v${SERVER_VERSION} using localhost Streamable HTTP at http://${SERVER_HOST}:${WS_PORT}/mcp.`);
+} else {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error(`[MCP] Server v${SERVER_VERSION} started via stdio (PID ${process.pid}).`);
+}
 
 void boot();
 startAutomaticUpdateChecks();

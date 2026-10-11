@@ -1,3 +1,5 @@
+import { failClientRequests } from "./communication.js";
+import { requestContext, getAgentSelection, setAgentSelection, clearAgentSelections } from "../../request-context.js";
 import crypto from "crypto";
 import { WebSocket } from "ws";
 import { HTTP_POLL_TIMEOUT } from "../../../config.js";
@@ -11,7 +13,8 @@ const wsToClientId: Map<WebSocket, string> = new Map();
 let activeClientId: string | undefined = undefined;
 let activeClientIsRemote = false;
 
-function isClientActive(entry: RobloxClient): boolean {
+function isClientActive(entry: RobloxClient | undefined): boolean {
+  if (!entry) return false;
   if (entry.transport === "ws") {
     return Boolean(entry.ws && entry.ws.readyState === WebSocket.OPEN);
   }
@@ -37,23 +40,27 @@ function findUniqueClientByIdOrPrefix(clientId: string): RobloxClient | undefine
 }
 
 export function getActiveClientId(): string | undefined {
+  const context = requestContext();
+  if (context?.clientId) return context.clientId;
+  const selection = getAgentSelection();
+  if (selection) return selection.clientId;
   if (!activeClientId) return undefined;
   if (activeClientIsRemote) return activeClientId;
   const active = clientRegistry.get(activeClientId);
   if (!active || !isClientActive(active)) {
-    activeClientId = undefined;
-    activeClientIsRemote = false;
-    return undefined;
+    return activeClientId;
   }
   return activeClientId;
 }
 
 export function setActiveClientId(clientId: string, options: { remote?: boolean } = {}): void {
+  if (setAgentSelection(clientId, options.remote === true)) return;
   activeClientId = clientId;
   activeClientIsRemote = options.remote === true;
 }
 
 export function resetRegistry(): void {
+  clearAgentSelections();
   clientRegistry.clear();
   wsToClientId.clear();
   activeClientId = undefined;
@@ -87,6 +94,10 @@ function logClientRegistration(action: "registered" | "refreshed", clientId: str
   robloxVersion?: string;
   platform?: string;
   sessionId?: string;
+  connectorVersion?: string;
+  protocolVersion?: number;
+  ready?: boolean;
+  supportedTools?: string[];
   transport: "ws" | "http";
 }): void {
   const player = info.displayName && info.displayName !== info.username
@@ -121,6 +132,10 @@ export function registerClient(info: {
   robloxVersion?: string;
   platform?: string;
   sessionId?: string;
+  connectorVersion?: string;
+  protocolVersion?: number;
+  ready?: boolean;
+  supportedTools?: string[];
   transport: "ws" | "http";
   ws?: WebSocket;
 }): string {
@@ -148,6 +163,10 @@ export function registerClient(info: {
     existing.robloxVersion = info.robloxVersion;
     existing.platform = info.platform;
     existing.sessionId = info.sessionId;
+    existing.connectorVersion = info.connectorVersion;
+    existing.protocolVersion = info.protocolVersion;
+    existing.ready = info.ready;
+    existing.supportedTools = info.supportedTools;
     existing.transport = info.transport;
     existing.ws = info.ws;
     existing.lastHttpPoll = Date.now();
@@ -176,6 +195,10 @@ export function registerClient(info: {
     executorVersion: info.executorVersion,
     robloxVersion: info.robloxVersion,
     platform: info.platform,
+    connectorVersion: info.connectorVersion,
+    protocolVersion: info.protocolVersion,
+    ready: info.ready,
+    supportedTools: info.supportedTools,
     transport: info.transport,
     ws: info.ws,
     lastHttpPoll: Date.now(),
@@ -197,7 +220,7 @@ export function unregisterClient(clientId: string): void {
   }
   entry?.pendingPollResolve?.([]);
   clientRegistry.delete(clientId);
-  if (!activeClientIsRemote && activeClientId === clientId) activeClientId = undefined;
+  failClientRequests(clientId);
   clearScriptSourceIndex(clientId);
   const identity = entry ? `@${entry.username} / ${formatExecutor(entry.executorName, entry.executorVersion)}` : "Unknown client";
   console.error(`[Registry] Client unregistered: ${clientId} (${identity})`);

@@ -49,6 +49,7 @@ Set these in Roblox **before** running the connector:
 |---|---|---|
 | `ROBLOX_MCP_HOST` | `127.0.0.1` | HTTP/WebSocket bind host. Use `0.0.0.0` only on a trusted LAN/VPN. Equivalent CLI option: `--host`. |
 | `ROBLOX_MCP_PORT` | `16384` | HTTP/WebSocket bridge and dashboard port. Equivalent CLI option: `--port`. |
+| `ROBLOX_MCP_HTTP` | `false` | Use localhost stateless Streamable HTTP at `/mcp` instead of stdio. Equivalent CLI options: `--http` or `--transport http`. See [Agent workflows](agent-workflows.md). |
 | `ROBLOX_MCP_MAX_BODY_BYTES` | `16777216` | Maximum accepted HTTP request body. The default accommodates batched script uploads and decompiler payloads while bounding memory use. |
 | `ROBLOX_MCP_UPLOAD_DIR` | OS temporary directory | Dedicated local directory for files transferred through `import-chatgpt-files`. |
 | `ROBLOX_MCP_MAX_FILE_BYTES` | `33554432` | Maximum bytes accepted for each imported ChatGPT file. |

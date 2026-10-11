@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { clientStampPrefix, sendAndWait, toolTextResponse } from "../../factory.js";
@@ -53,7 +54,7 @@ function findStoredScript(
 }
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "get-script-content",
     {
       title: "Get the content of a script in the Roblox Game Client",

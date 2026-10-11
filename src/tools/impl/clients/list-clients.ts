@@ -1,3 +1,4 @@
+import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import crypto from "crypto";
 import { WebSocket } from "ws";
@@ -6,12 +7,12 @@ import {
   getRelaySocket,
   GetResponseOfIdFromClient,
 } from "../../../bridge/handlers/shared/communication.js";
-import { formatActiveClientListForTool } from "../../../bridge/handlers/shared/registry.js";
+import { getActiveClients, formatActiveClientListForTool } from "../../../bridge/handlers/shared/registry.js";
 import { toolTextResponse } from "../../factory.js";
 import { NO_CLIENT_ERROR } from "../../errors.js";
 
 export default function register(server: McpServer): void {
-  server.registerTool(
+  registerBridgeTool(server,
     "list-clients",
     {
       title: "List connected Roblox clients",
@@ -28,13 +29,16 @@ export default function register(server: McpServer): void {
           if (response?.error || !response?.output) {
             return toolTextResponse(response?.error ?? "Failed to list clients.", {}, true);
           }
-          return toolTextResponse(response.output);
+          const result = toolTextResponse(response.output);
+          if (response.data !== undefined) result.structuredContent = { data: response.data };
+          return result;
         }
         return NO_CLIENT_ERROR;
       }
 
       return {
         content: [{ type: "text" as const, text: formatActiveClientListForTool() }],
+        structuredContent: { data: { clients: getActiveClients().map(({ ws, pendingHttpCommands, pendingPollResolve, ...client }) => client) } },
       };
     }
   );

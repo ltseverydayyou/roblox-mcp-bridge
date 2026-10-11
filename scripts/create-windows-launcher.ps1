@@ -58,9 +58,12 @@ if (-not (Test-Path -LiteralPath $outputPath -PathType Container)) { New-Item -I
 $managerRoot = Join-Path $PSScriptRoot "windows-manager"
 $hostSource = Join-Path $managerRoot "ManagerHost.cs"
 $managerHtml = Join-Path $managerRoot "manager.html"
+$updateSource = Join-Path $managerRoot "ManagerUpdate.cs"
+$updateScript = Join-Path $managerRoot "manager-update.ps1"
+$loaderExport = Join-Path $repoRoot "scripts\export-loader.mjs"
 $dashboardCss = Join-Path $repoRoot "src\http\assets\dashboard\dashboard.css"
 $iconBuilder = Join-Path $PSScriptRoot "get-mcp-icon.ps1"
-foreach ($required in @($hostSource, $managerHtml, $dashboardCss, $iconBuilder)) {
+foreach ($required in @($hostSource, $managerHtml, $dashboardCss, $iconBuilder, $updateSource, $updateScript, $loaderExport)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Required manager source was not found: $required" }
 }
 
@@ -125,11 +128,16 @@ try {
     $iconPng = Join-Path $tempRoot "mcp-icon.png"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $iconBuilder -SourcePath $IconSourcePath -OutputPath $iconIco -PreviewPngPath $iconPng | Out-Null
 
+    $loaderFile = Join-Path $tempRoot "loader.luau"
+    & node.exe $loaderExport --output $loaderFile
+    if ($LASTEXITCODE -ne 0) { throw "The shared loader could not be generated." }
+    $versionSource = Join-Path $tempRoot "Version.cs"
+    [IO.File]::WriteAllText($versionSource, "using System.Reflection; [assembly: AssemblyFileVersion(`"$managerVersion`")] [assembly: AssemblyInformationalVersion(`"$managerVersion`")]", [Text.UTF8Encoding]::new($false))
     $hostExe = Join-Path $tempRoot "RobloxMcpManager.Host.exe"
     $hostArgs = @(
         "/nologo", "/target:winexe", "/optimize+", "/win32icon:`"$iconIco`"", "/out:`"$hostExe`"",
-        "/reference:System.dll", "/reference:System.Core.dll", "/reference:System.Drawing.dll", "/reference:System.Security.dll", "/reference:System.Windows.Forms.dll", "/reference:System.Web.Extensions.dll",
-        "/reference:`"$coreDll`"", "/reference:`"$formsDll`"", "`"$hostSource`""
+        "/reference:System.dll", "/reference:System.Core.dll", "/reference:System.Drawing.dll", "/reference:System.Security.dll", "/reference:System.Windows.Forms.dll", "/reference:System.Web.Extensions.dll", "/reference:System.Xml.dll",
+        "/reference:`"$coreDll`"", "/reference:`"$formsDll`"", "`"$hostSource`"", "`"$updateSource`"", "`"$versionSource`""
     )
     & $csc $hostArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hostExe -PathType Leaf)) { throw "The WebView manager host failed to compile." }
@@ -140,6 +148,8 @@ try {
         "Microsoft.Web.WebView2.WinForms.dll" = $formsDll
         "WebView2Loader.dll" = $loaderDll
         "manager.html" = $managerHtml
+        "manager-update.ps1" = $updateScript
+        "loader.luau" = $loaderFile
         "dashboard.css" = $dashboardCss
         "mcp-icon.png" = $iconPng
         "RobloxMcpManager.ico" = $iconIco
@@ -199,10 +209,12 @@ $($payloadAssignments.ToString())
             {
                 if (child == null) throw new InvalidOperationException("The manager host could not be started.");
                 child.WaitForExit();
+                Environment.ExitCode = child.ExitCode;
             }
         }
         catch (Exception error)
         {
+            Environment.ExitCode = 1;
             MessageBox.Show(error.Message, "Roblox MCP Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

@@ -46,3 +46,4 @@ if (BASE_URL) {
     `[Config] --baseurl specified: ${BASE_URL} (will run as secondary relay to this host)`,
   );
 }
+export const MCP_HTTP_ENABLED = process.env.ROBLOX_MCP_HTTP === "true" || process.argv.includes("--http") || readArg("--transport") === "http";

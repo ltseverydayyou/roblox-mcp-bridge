@@ -11,7 +11,7 @@ const connector = readFileSync(path.join(root, "connector.luau"), "utf8");
 
 for (const name of ["get-game-structure", "inspect-remotes", "inspect-interactions"]) {
   test(`${name} is registered and uses the existing bounded code probe transport`, () => {
-    assert.match(toolSource, new RegExp(`server\\.registerTool\\(\\s*"${name}"`));
+    assert.match(toolSource, new RegExp(`registerBridgeTool\\(server,\\s*"${name}"`));
     assert.match(toolSource, /type: "get-data-by-code"/);
   });
 }
