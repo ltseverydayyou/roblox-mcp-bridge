@@ -13,7 +13,8 @@ const available = !spawnSync(bin, ["--help"], { stdio: "ignore" }).error;
 test("connector owns reconnects and legacy flag resets cannot create another owner", { skip: !available }, () => {
   const source = readFileSync(new URL("../connector.luau", import.meta.url), "utf8");
   const header = source.slice(0, source.indexOf("local function RunConnector()"));
-  const transport = source.slice(source.indexOf("local BaseBridge ="), source.indexOf("--// Ratelimiter"));
+  const notifier = source.slice(source.indexOf("local Notices, Notifs, NoticeRetry"), source.indexOf("local function BridgeRequest("));
+  const transport = source.slice(source.indexOf("local BaseBridge ="), source.indexOf("--// Ratelimiter")).replace(notifier, "");
   const start = source.indexOf("    local sender = task.spawn(");
   const supervisor = source.slice(start, source.indexOf("\nend\n\nlocal ok, err = pcall(RunConnector)", start));
   const boot = header + "\nlocal function RunConnector()\n" + transport + `
@@ -110,8 +111,10 @@ local DateTime = { now = function() return { UnixTimestampMillis = time * 1000 }
 local reqFn, wsFn
 local function ExecutorRequest(options) return reqFn(options) end
 local function WebSocketConnect(url) return wsFn(url) end
-local warnings = {}
-local function warn(message) table.insert(warnings, message) end
+local notices = {}
+local function Notify(message) table.insert(notices, message) end
+local function warn() error("unexpected console warning") end
+local function print() error("unexpected console output") end
 ` + transport + String.raw`
 local current, socket, requests
 local function fixture()
@@ -351,11 +354,12 @@ task.spawn(function()
         HttpService = HttpService, DateTime = DateTime, ExecutorRequest = ExecutorRequest,
         WebSocketConnect = WebSocketConnect, GetResponseStatus = GetResponseStatus, GetResponseBody = GetResponseBody,
         GenerateSessionGuid = GenerateSessionGuid, GetRegistrationInfo = GetRegistrationInfo,
-        SerializeData = SerializeData, SanitizeForOutput = SanitizeForOutput, LuaEncode = LuaEncode, warn = warn,
+        SerializeData = SerializeData, SanitizeForOutput = SanitizeForOutput, LuaEncode = LuaEncode, Notify = Notify, warn = warn, print = print,
         StartUploadQueue = function() end, ResetScriptMappingState = function() end,
         StartScriptMapping = function() end, PublishScriptMappingStatus = function() task.wait(100) end,
     }, { __index = getfenv() })
     bootEnv.loadstring = function(text)
+        if text == "__compiler_error__" then error("compiler unavailable") end
         local fn, err = loadstring(text)
         if fn then setfenv(fn, bootEnv) end
         return fn, err
@@ -385,6 +389,7 @@ task.spawn(function()
         tries += 1
         if failMode == "network" and tries < 3 then error("server offline") end
         if failMode == "compile" and tries < 3 then return "this is invalid Luau" end
+        if failMode == "compiler-error" and tries < 3 then return "__compiler_error__" end
         if failMode == "runtime" and tries < 3 then return "error('initialization failed')" end
         return BOOT
     end
@@ -414,6 +419,9 @@ task.spawn(function()
     failMode = "runtime"
     startLoader()
     assert(downloads == 9)
+    failMode = "compiler-error"
+    startLoader()
+    assert(downloads == 12)
     passed += 1
 
     local function runStopped()
@@ -442,7 +450,7 @@ while not finished and #queue > 0 do
     assert(steps < 10000, "scheduler stalled")
 end
 assert(finished and passed == 18, "transport checks did not finish")
-print("18 transport checks passed")
+getfenv().print("18 transport checks passed")
 `;
   const dir = mkdtempSync(path.join(tmpdir(), "connector-transport-"));
   try {
@@ -451,6 +459,7 @@ print("18 transport checks passed")
     assert.match(execFileSync(bin, [file], { encoding: "utf8", timeout: 15000 }), /18 transport checks passed/);
     assert.match(buildLoaderSnippet(), /while env\.MCP_AutoReconnect/);
     assert.match(buildLoaderSnippet(), /DisableWebSocket = false/);
+    assert.doesNotMatch(buildLoaderSnippet(), /\b(?:print|warn|Notify)\s*\(/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

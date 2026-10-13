@@ -724,6 +724,47 @@ local function TimedCall(fn, limit, late, ...)
     return ok, value
 end
 
+local Notices, Notifs, NoticeRetry = {}, nil, 0
+
+local function Notify(message)
+    if not Owner.Running or Env.MCP_AutoReconnect == false then return end
+    if not Notifs and os.clock() < NoticeRetry then return end
+    local text = tostring(message):sub(1, 512)
+    if Notices[#Notices] ~= text then
+        if #Notices >= 8 then table.remove(Notices, 1) end
+        table.insert(Notices, text)
+    end
+    if Owner.NoticeTask then return end
+    Owner.NoticeTask = task.defer(function()
+        if not Notifs then
+            local ok, api = TimedCall(function()
+                Owner.NoticeCall = coroutine.running()
+                local src = game:HttpGet("https://raw.githubusercontent.com/ltseverydayyou/Nameless-Admin/main/NamelessAdminNotifications.lua")
+                local fn = loadstring(src)
+                return fn and fn()
+            end, 10)
+            Owner.NoticeCall = nil
+            if ok and type(api) == "table" and type(api.Notify) == "function" then
+                Notifs = api
+            else
+                NoticeRetry = os.clock() + 30
+                table.clear(Notices)
+            end
+        end
+        while Notifs and Owner.Running and Env.MCP_AutoReconnect ~= false and #Notices > 0 do
+            local text = table.remove(Notices, 1)
+            TimedCall(function()
+                Owner.NoticeCall = coroutine.running()
+                Notifs.Notify({ Title = "Roblox MCP", Description = text, Duration = 5 })
+            end, 3)
+            Owner.NoticeCall = nil
+            task.wait(0.5)
+        end
+        table.clear(Notices)
+        Owner.NoticeTask = nil
+    end)
+end
+
 local function BridgeRequest(options, limit)
     if type(ExecutorRequest) ~= "function" then return nil, "executor HTTP request API unavailable" end
     local ok, value = TimedCall(ExecutorRequest, limit or 8, nil, options)
@@ -906,7 +947,7 @@ function BaseBridge:OpenHttp()
         end)
         if self.Epoch == epoch then
             self.Connected = false
-            if not ok then warn("[Roblox MCP] HTTP polling failed: " .. tostring(err)) end
+            if not ok then Notify("HTTP polling failed: " .. tostring(err)) end
         end
     end)
 end
@@ -914,7 +955,7 @@ end
 function BaseBridge:SetFallback(reason)
     self.HttpOnly = true
     self.Fallback = tostring(reason)
-    warn("[Roblox MCP] WebSocket fallback to HTTP: " .. self.Fallback)
+    Notify("WebSocket fallback to HTTP: " .. self.Fallback)
 end
 
 function BaseBridge:Connect()
@@ -936,7 +977,7 @@ function BaseBridge:Connect()
         local ok, err = pcall(self.OpenWebSocket, self)
         if ok then
             self.Fallback = nil
-            print("[Roblox MCP] Connected using WebSocket")
+            Notify("Connected using WebSocket")
             return
         end
         self:SetFallback(err)
@@ -944,7 +985,7 @@ function BaseBridge:Connect()
         self.LinkId = GenerateSessionGuid()
     end
     self:OpenHttp()
-    print("[Roblox MCP] Connected using HTTP (" .. (disabled and "DisableWebSocket = true" or self.Fallback or "WebSocket unavailable") .. ")")
+    Notify("Connected using HTTP (" .. (disabled and "DisableWebSocket = true" or self.Fallback or "WebSocket unavailable") .. ")")
 end
 
 function BaseBridge:WaitForDisconnect()
@@ -3906,7 +3947,7 @@ Owner.Bridge = Bridge
                 local ok, err = pcall(Bridge.FlushResponse, Bridge)
                 if not ok then
                     Bridge.Connected = false
-                    warn("[Roblox MCP] Response delivery failed: " .. tostring(err))
+                    Notify("Response delivery failed: " .. tostring(err))
                 end
             end
             task.wait(0.1)
@@ -3932,12 +3973,12 @@ Owner.Bridge = Bridge
                         PublishScriptMappingStatus(true)
                     end
                 end)
-                if not mapped then warn("[Roblox MCP] Script mapping failed: " .. tostring(err)) end
+                if not mapped then Notify("Script mapping failed: " .. tostring(err)) end
             end)
             delay = 0.5
             Bridge:WaitForDisconnect()
         else
-            warn("[Roblox MCP] Reconnecting: " .. tostring(err))
+            Notify("Reconnecting: " .. tostring(err))
         end
         Bridge:StopTransport()
         if Bridge:IsRunning() then
@@ -3951,6 +3992,8 @@ end
 
 local ok, err = pcall(RunConnector)
 Owner.Running = false
+if Owner.NoticeTask then pcall(task.cancel, Owner.NoticeTask) Owner.NoticeTask = nil end
+if Owner.NoticeCall then pcall(task.cancel, Owner.NoticeCall) Owner.NoticeCall = nil end
 if Owner.Bridge then Owner.Bridge:StopTransport() end
 if Owner.Cleanup then pcall(Owner.Cleanup) end
 if Owner.Agent then

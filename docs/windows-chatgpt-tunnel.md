@@ -122,19 +122,14 @@ while env.MCP_AutoReconnect and env.MCP_Loader == boot do
     local ok, src = pcall(function()
         return game:HttpGet("http://" .. env.BridgeURL .. "/script.luau")
     end)
-    local fn, err
+    local fn
     if ok and type(src) == "string" and src ~= "" then
-        fn, err = loadstring(src)
+        local compiled, chunk = pcall(loadstring, src)
+        if compiled then fn = chunk end
     end
-    if fn then
-        local ran, msg = pcall(fn)
-        if ran then
-            if env.MCP_Loader == boot then env.MCP_Loader = nil end
-            return
-        end
-        warn("[Roblox MCP] Connector initialization failed; retrying: " .. tostring(msg))
-    else
-        warn("[Roblox MCP] Connector download or compile failed; retrying: " .. tostring(err or src))
+    if type(fn) == "function" and pcall(fn) then
+        if env.MCP_Loader == boot then env.MCP_Loader = nil end
+        return
     end
     task.wait(delay)
     delay = math.min(10, delay * 2)
@@ -143,7 +138,7 @@ end
 if env.MCP_Loader == boot then env.MCP_Loader = nil end
 ```
 
-The copied loader retries download and compile failures with a delay of 1–10 seconds. The connector reconnects automatically and falls back to HTTP if WebSocket fails. `DisableWebSocket = false` prefers WebSocket and permits fallback; `true` forces HTTP. The console and `get-connector-state` report the selected transport and fallback reason. Changing the flag while connected applies on the next reconnect. Saved loaders with the old reconnect loop still work; they wait for the same connector without starting another transport. Set `getgenv().MCP_AutoReconnect = false` to stop it.
+The copied loader silently retries download, compilation, and initialization failures with a delay of 1–10 seconds, without printing, warning, or showing notifications. The connector reconnects automatically and falls back to HTTP if WebSocket fails. `DisableWebSocket = false` prefers WebSocket and permits fallback; `true` forces HTTP. Connector status appears through [Nameless Admin notifications](https://github.com/ltseverydayyou/Nameless-Admin/blob/main/NamelessAdminNotifications.lua), and `get-connector-state` reports the selected transport and fallback reason. Notification loading and UI failures do not interrupt the connection or write to the console. Changing the flag while connected triggers a reconnect. Saved loaders with the old reconnect loop still work; they wait for the same connector without starting another transport. Set `getgenv().MCP_AutoReconnect = false` to stop it.
 
 
 Open the bridge dashboard:

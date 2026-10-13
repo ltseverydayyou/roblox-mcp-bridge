@@ -33,19 +33,14 @@ while env.MCP_AutoReconnect and env.MCP_Loader == boot do
     local ok, src = pcall(function()
         return game:HttpGet("http://" .. env.BridgeURL .. "/script.luau")
     end)
-    local fn, err
+    local fn
     if ok and type(src) == "string" and src ~= "" then
-        fn, err = loadstring(src)
+        local compiled, chunk = pcall(loadstring, src)
+        if compiled then fn = chunk end
     end
-    if fn then
-        local ran, msg = pcall(fn)
-        if ran then
-            if env.MCP_Loader == boot then env.MCP_Loader = nil end
-            return
-        end
-        warn("[Roblox MCP] Connector initialization failed; retrying: " .. tostring(msg))
-    else
-        warn("[Roblox MCP] Connector download or compile failed; retrying: " .. tostring(err or src))
+    if type(fn) == "function" and pcall(fn) then
+        if env.MCP_Loader == boot then env.MCP_Loader = nil end
+        return
     end
     task.wait(delay)
     delay = math.min(10, delay * 2)
