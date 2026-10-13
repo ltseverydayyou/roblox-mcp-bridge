@@ -308,6 +308,27 @@ task.spawn(function()
     assert(runs == 1 and #bridge.OutOrder == 1)
     passed += 1
 
+    bridge, ws = fixture()
+    bridge:Connect()
+    Env.DisableWebSocket = true
+    bridge:WaitForDisconnect()
+    assert(not bridge.Connected and not bridge.HttpOnly)
+    bridge:Connect()
+    assert(bridge.Transport == "http" and bridge.WsOff == true and not bridge.Fallback)
+    Env.DisableWebSocket = false
+    bridge:WaitForDisconnect()
+    bridge:Connect()
+    assert(bridge.Transport == "ws" and bridge.WsOff == false and not bridge.Fallback)
+    passed += 1
+
+    bridge, ws = fixture()
+    local socketApi = WebSocketConnect
+    WebSocketConnect = nil
+    bridge:Connect()
+    assert(bridge.Transport == "http" and bridge.Fallback == "Executor WebSocket API unavailable")
+    WebSocketConnect = socketApi
+    passed += 1
+
     Env.MCP_Loaded = false
     Env.Boots = 0
     local entry = assert(loadstring(HEADER .. "\ngetgenv().Boots += 1"))
@@ -355,6 +376,59 @@ task.spawn(function()
     assert(fresh.MCP_Connector == nil and fresh.MCP_Loaded == false and coroutine.status(oldThread) == "dead")
     assert(token.Bridge.PollThread == nil)
     passed += 1
+    bridge, ws = fixture()
+    local retries = { DisableInitialScriptDecompMapping = true }
+    local tries, downloads, failMode = 0, 0, "network"
+    local game = {}
+    function game:HttpGet()
+        downloads += 1
+        tries += 1
+        if failMode == "network" and tries < 3 then error("server offline") end
+        if failMode == "compile" and tries < 3 then return "this is invalid Luau" end
+        if failMode == "runtime" and tries < 3 then return "error('initialization failed')" end
+        return BOOT
+    end
+    bootEnv.game = game
+    bootEnv.getgenv = function() return retries end
+    local function startLoader()
+        tries = 0
+        retries = { DisableInitialScriptDecompMapping = true }
+        local fn = assert(bootEnv.loadstring(LOADER))
+        local thread = task.spawn(fn)
+        task.wait(0.5)
+        local dup = assert(bootEnv.loadstring(LOADER))
+        dup()
+        assert(tries == 1 and retries.MCP_Loader == thread)
+        task.wait(4)
+        assert(tries == 3 and retries.MCP_Connector and retries.MCP_Connector.Bridge.Connected)
+        retries.MCP_AutoReconnect = false
+        task.wait(0.3)
+        assert(retries.MCP_Loader == nil and retries.MCP_Connector == nil)
+        return thread
+    end
+    startLoader()
+    assert(downloads == 3)
+    failMode = "compile"
+    startLoader()
+    assert(downloads == 6)
+    failMode = "runtime"
+    startLoader()
+    assert(downloads == 9)
+    passed += 1
+
+    local function runStopped()
+        retries = { DisableInitialScriptDecompMapping = true }
+        failMode = "network"
+        tries = 0
+        local fn = assert(bootEnv.loadstring(LOADER))
+        local thread = task.spawn(fn)
+        task.wait(0.2)
+        retries.MCP_AutoReconnect = false
+        task.wait(1.2)
+        assert(tries == 1 and retries.MCP_Loader == nil and coroutine.status(thread) == "dead")
+    end
+    runStopped()
+    passed += 1
     finished = true
 end)
 
@@ -367,15 +441,15 @@ while not finished and #queue > 0 do
     steps += 1
     assert(steps < 10000, "scheduler stalled")
 end
-assert(finished and passed == 14, "transport checks did not finish")
-print("14 transport checks passed")
+assert(finished and passed == 18, "transport checks did not finish")
+print("18 transport checks passed")
 `;
   const dir = mkdtempSync(path.join(tmpdir(), "connector-transport-"));
   try {
     const file = path.join(dir, "harness.luau");
-    writeFileSync(file, `local HEADER = ${JSON.stringify(header)}\nlocal BOOT = ${JSON.stringify(boot)}\nlocal LEGACY = ${JSON.stringify(legacy)}\n` + harness);
-    assert.match(execFileSync(bin, [file], { encoding: "utf8", timeout: 15000 }), /14 transport checks passed/);
-    assert.doesNotMatch(buildLoaderSnippet(), /while getgenv/);
+    writeFileSync(file, `local HEADER = ${JSON.stringify(header)}\nlocal BOOT = ${JSON.stringify(boot)}\nlocal LEGACY = ${JSON.stringify(legacy)}\nlocal LOADER = ${JSON.stringify(buildLoaderSnippet())}\n` + harness);
+    assert.match(execFileSync(bin, [file], { encoding: "utf8", timeout: 15000 }), /18 transport checks passed/);
+    assert.match(buildLoaderSnippet(), /while env\.MCP_AutoReconnect/);
     assert.match(buildLoaderSnippet(), /DisableWebSocket = false/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

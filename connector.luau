@@ -797,7 +797,10 @@ function BaseBridge:FlushResponse()
     if self.Transport == "ws" then
         local socket = self.WebSocket
         sent = TimedCall(function() socket:Send(body) end, 5)
-        if not sent and self.Epoch == epoch then self.Connected = false end
+        if not sent and self.Epoch == epoch then
+            self.LastFail = "WebSocket response send failed"
+            self.Connected = false
+        end
     else
         local result = BridgeRequest({
             Url = "http://" .. BridgeURL .. "/respond",
@@ -842,7 +845,10 @@ function BaseBridge:OpenWebSocket()
             if parsed then self:Receive(data, epoch) end
         end))
         table.insert(self.Links, socket.OnClose:Connect(function()
-            if self.Epoch == epoch then self.Connected = false end
+            if self.Epoch == epoch then
+                self.LastFail = "WebSocket connection closed"
+                self.Connected = false
+            end
         end))
         local sent, fail = TimedCall(function() socket:Send(HttpService:JSONEncode(self:Registration())) end, 5)
         if not sent then error(fail) end
@@ -905,38 +911,72 @@ function BaseBridge:OpenHttp()
     end)
 end
 
+function BaseBridge:SetFallback(reason)
+    self.HttpOnly = true
+    self.Fallback = tostring(reason)
+    warn("[Roblox MCP] WebSocket fallback to HTTP: " .. self.Fallback)
+end
+
 function BaseBridge:Connect()
     self:StopTransport()
     self.LinkId = GenerateSessionGuid()
     self.SendFails = 0
-    if WebSocketConnect and getgenv().DisableWebSocket ~= true and not self.HttpOnly then
+    local disabled = getgenv().DisableWebSocket == true
+    if self.WsOff ~= nil and self.WsOff ~= disabled then
+        self.HttpOnly = false
+        self.Fallback = nil
+    end
+    self.WsOff = disabled
+    self.LastFail = nil
+    if disabled then
+        self.Fallback = nil
+    elseif not WebSocketConnect then
+        if self.Fallback ~= "Executor WebSocket API unavailable" then self:SetFallback("Executor WebSocket API unavailable") end
+    elseif not self.HttpOnly then
         local ok, err = pcall(self.OpenWebSocket, self)
-        if ok then return end
-        self.HttpOnly = true
-        warn("[Roblox MCP] WebSocket failed; switching to HTTP: " .. tostring(err))
+        if ok then
+            self.Fallback = nil
+            print("[Roblox MCP] Connected using WebSocket")
+            return
+        end
+        self:SetFallback(err)
         self:StopTransport()
         self.LinkId = GenerateSessionGuid()
     end
     self:OpenHttp()
+    print("[Roblox MCP] Connected using HTTP (" .. (disabled and "DisableWebSocket = true" or self.Fallback or "WebSocket unavailable") .. ")")
 end
 
 function BaseBridge:WaitForDisconnect()
     while self:IsRunning() and self.Connected do
+        local disabled = getgenv().DisableWebSocket == true
+        if disabled ~= self.WsOff then
+            self.WsOff = disabled
+            self.HttpOnly = false
+            self.Fallback = nil
+            self.Connected = false
+            return
+        end
         if self.Transport == "ws" then
             if os.clock() - self.LastRecv > 15 then
+                self.LastFail = "WebSocket heartbeat timed out"
                 self.Connected = false
                 break
             end
             if os.clock() - self.LastBeat >= 5 then
                 self.LastBeat = os.clock()
                 local socket = self.WebSocket
-                local sent = TimedCall(function() socket:Send(HttpService:JSONEncode({ type = "heartbeat" })) end, 5)
-                if not sent then self.Connected = false break end
+                local sent, err = TimedCall(function() socket:Send(HttpService:JSONEncode({ type = "heartbeat" })) end, 5)
+                if not sent then
+                    self.LastFail = "WebSocket heartbeat send failed: " .. tostring(err)
+                    self.Connected = false
+                    break
+                end
             end
         end
         task.wait(0.1)
     end
-    if self.Transport == "ws" and self:IsRunning() then self.HttpOnly = true end
+    if self.Transport == "ws" and self:IsRunning() then self:SetFallback(self.LastFail or "WebSocket disconnected") end
 end
 
 local function CreateBridge()
@@ -1830,7 +1870,7 @@ Owner.Bridge = Bridge
         local tools = {}
         for name in Bridge.Callbacks do table.insert(tools, name) end
         table.sort(tools)
-        return { ready = Bridge.Ready == true, connectorVersion = "2.6.0", protocolVersion = 2, sessionId = GetStableClientSessionId(), placeId = game.PlaceId, jobId = game.JobId, characterReady = Players.LocalPlayer and Players.LocalPlayer.Character ~= nil, supportedTools = tools }
+        return { ready = Bridge.Ready == true, transport = Bridge.Transport, webSocketDisabled = getgenv().DisableWebSocket == true, webSocketAvailable = WebSocketConnect ~= nil, fallbackReason = Bridge.Fallback, connectorVersion = "2.6.0", protocolVersion = 2, sessionId = GetStableClientSessionId(), placeId = game.PlaceId, jobId = game.JobId, characterReady = Players.LocalPlayer and Players.LocalPlayer.Character ~= nil, supportedTools = tools }
     end)
 
     Bridge:BindToTypeRaw("get-console-output", function(data)
