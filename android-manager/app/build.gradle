@@ -13,8 +13,8 @@ android {
         applicationId "com.ltseverydayyou.robloxmcpmanager"
         minSdk 26
         targetSdk 35
-        versionCode 35
-        versionName "0.5.7"
+        versionCode 36
+        versionName "0.5.8"
         buildConfigField "String", "MCP_VERSION", "\"${rootMcpVersion}\""
 
         ndk {

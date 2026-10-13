@@ -3,7 +3,7 @@ import { handleRobloxResponse } from "../../bridge/handlers/shared/communication
 import {
   getClientIdByWs,
   registerClient,
-  unregisterClient,
+  detachClientSocket,
 } from "../../bridge/handlers/shared/registry.js";
 import type { RobloxResponse } from "../../bridge/types.js";
 
@@ -21,6 +21,7 @@ interface RegisterMessage {
   robloxVersion?: string;
   platform?: string;
   sessionId?: string;
+  transportId?: string;
   connectorVersion?: string;
   protocolVersion?: number;
   ready?: boolean;
@@ -47,6 +48,7 @@ export function WS(ws: WebSocket): void {
           robloxVersion: info.robloxVersion,
           platform: info.platform,
           sessionId: info.sessionId,
+          transportId: info.transportId,
           connectorVersion: info.connectorVersion,
           protocolVersion: info.protocolVersion,
           ready: info.ready,
@@ -58,15 +60,26 @@ export function WS(ws: WebSocket): void {
         return;
       }
 
-      handleRobloxResponse(data as RobloxResponse, getClientIdByWs(ws));
+      const clientId = getClientIdByWs(ws);
+      if (!clientId) return;
+      if ((data as { type?: string }).type === "heartbeat") {
+        ws.send(JSON.stringify({ type: "heartbeat-ack" }));
+        return;
+      }
+      handleRobloxResponse(data as RobloxResponse, clientId);
     } catch (e) {
       console.error("[Primary] Error parsing Roblox WS message:", e);
     }
   });
 
   ws.on("close", () => {
-    const clientId = getClientIdByWs(ws);
-    if (clientId) unregisterClient(clientId);
+    detachClientSocket(ws);
     console.error("[Primary] Roblox client disconnected.");
+  });
+
+  ws.on("error", (error) => {
+    console.error("[Primary] Roblox WebSocket error:", error.message);
+    detachClientSocket(ws);
+    ws.terminate();
   });
 }

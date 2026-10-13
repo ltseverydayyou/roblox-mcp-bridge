@@ -93,8 +93,16 @@ $keytool = Join-Path $env:JAVA_HOME "bin\keytool.exe"
 if (-not (Test-Path -LiteralPath $keytool -PathType Leaf)) { throw "keytool was not found in JAVA_HOME." }
 $tempCert = Join-Path ([IO.Path]::GetTempPath()) ("roblox-mcp-signing-" + [Guid]::NewGuid().ToString("N") + ".der")
 try {
-    & $keytool -exportcert -keystore $SigningKeystore -storepass android -alias androiddebugkey -file $tempCert 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tempCert -PathType Leaf)) {
+    $priorErrorPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $exportOutput = & $keytool -exportcert -keystore $SigningKeystore -storepass android -alias androiddebugkey -file $tempCert 2>&1
+        $exportExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $priorErrorPreference
+    }
+    if ($exportExitCode -ne 0 -or -not (Test-Path -LiteralPath $tempCert -PathType Leaf)) {
         throw "Could not read the configured Android signing identity."
     }
     $expectedCertSha256 = (Get-FileHash -LiteralPath $tempCert -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -27,6 +27,8 @@ export const MAX_CHATGPT_FILE_BYTES = Number.isFinite(configuredFileLimit)
 export const CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS = 60_000;
 
 export const HTTP_POLL_TIMEOUT = 10000;
+export const HTTP_CLIENT_TIMEOUT = HTTP_POLL_TIMEOUT * 3;
+export const CLIENT_RECONNECT_GRACE = 120000;
 export const PROMOTION_JITTER_MAX = 300;
 export const TOOL_RESPONSE_TIMEOUT = 15000;
 

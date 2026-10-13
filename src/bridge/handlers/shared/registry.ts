@@ -2,13 +2,14 @@ import { failClientRequests } from "./communication.js";
 import { requestContext, getAgentSelection, setAgentSelection, clearAgentSelections } from "../../request-context.js";
 import crypto from "crypto";
 import { WebSocket } from "ws";
-import { HTTP_POLL_TIMEOUT } from "../../../config.js";
+import { CLIENT_RECONNECT_GRACE, HTTP_CLIENT_TIMEOUT } from "../../../config.js";
 import type { RobloxClient } from "../../types.js";
 import { clearScriptSourceIndex } from "./script-source-store.js";
 import { SERVER_VERSION } from "../../../version.js";
 
 const clientRegistry: Map<string, RobloxClient> = new Map();
 const wsToClientId: Map<WebSocket, string> = new Map();
+const reconnectTimers = new Map<string, NodeJS.Timeout>();
 
 let activeClientId: string | undefined = undefined;
 let activeClientIsRemote = false;
@@ -18,7 +19,7 @@ function isClientActive(entry: RobloxClient | undefined): boolean {
   if (entry.transport === "ws") {
     return Boolean(entry.ws && entry.ws.readyState === WebSocket.OPEN);
   }
-  return Date.now() - entry.lastHttpPoll < HTTP_POLL_TIMEOUT;
+  return Boolean(entry.pendingPollResolve) || Date.now() - entry.lastHttpPoll < HTTP_CLIENT_TIMEOUT;
 }
 
 function findClientBySessionId(sessionId: string): RobloxClient | undefined {
@@ -60,6 +61,9 @@ export function setActiveClientId(clientId: string, options: { remote?: boolean 
 }
 
 export function resetRegistry(): void {
+  for (const timer of reconnectTimers.values()) clearTimeout(timer);
+  reconnectTimers.clear();
+  for (const entry of clientRegistry.values()) entry.pendingPollResolve?.([]);
   clearAgentSelections();
   clientRegistry.clear();
   wsToClientId.clear();
@@ -132,6 +136,7 @@ export function registerClient(info: {
   robloxVersion?: string;
   platform?: string;
   sessionId?: string;
+  transportId?: string;
   connectorVersion?: string;
   protocolVersion?: number;
   ready?: boolean;
@@ -141,6 +146,9 @@ export function registerClient(info: {
 }): string {
   const existing = info.sessionId ? findClientBySessionId(info.sessionId) : undefined;
   if (existing) {
+    const timer = reconnectTimers.get(existing.clientId);
+    if (timer) clearTimeout(timer);
+    reconnectTimers.delete(existing.clientId);
     if (existing.ws && existing.ws !== info.ws) {
       wsToClientId.delete(existing.ws);
       try {
@@ -163,6 +171,7 @@ export function registerClient(info: {
     existing.robloxVersion = info.robloxVersion;
     existing.platform = info.platform;
     existing.sessionId = info.sessionId;
+    existing.transportId = info.transportId;
     existing.connectorVersion = info.connectorVersion;
     existing.protocolVersion = info.protocolVersion;
     existing.ready = info.ready;
@@ -184,6 +193,7 @@ export function registerClient(info: {
   const entry: RobloxClient = {
     clientId,
     sessionId: info.sessionId,
+    transportId: info.transportId,
     username: info.username,
     userId: info.userId,
     displayName: info.displayName,
@@ -214,6 +224,9 @@ export function registerClient(info: {
 }
 
 export function unregisterClient(clientId: string): void {
+  const timer = reconnectTimers.get(clientId);
+  if (timer) clearTimeout(timer);
+  reconnectTimers.delete(clientId);
   const entry = clientRegistry.get(clientId);
   if (entry?.ws) {
     wsToClientId.delete(entry.ws);
@@ -224,6 +237,23 @@ export function unregisterClient(clientId: string): void {
   clearScriptSourceIndex(clientId);
   const identity = entry ? `@${entry.username} / ${formatExecutor(entry.executorName, entry.executorVersion)}` : "Unknown client";
   console.error(`[Registry] Client unregistered: ${clientId} (${identity})`);
+}
+
+export function detachClientSocket(ws: WebSocket): void {
+  const clientId = wsToClientId.get(ws);
+  wsToClientId.delete(ws);
+  if (!clientId) return;
+  const entry = clientRegistry.get(clientId);
+  if (!entry || entry.ws !== ws) return;
+  entry.ws = undefined;
+  const prior = reconnectTimers.get(clientId);
+  if (prior) clearTimeout(prior);
+  const timer = setTimeout(() => {
+    reconnectTimers.delete(clientId);
+    if (clientRegistry.get(clientId) === entry && entry.transport === "ws" && !entry.ws) unregisterClient(clientId);
+  }, CLIENT_RECONNECT_GRACE);
+  timer.unref();
+  reconnectTimers.set(clientId, timer);
 }
 
 export function getClientById(clientId: string): RobloxClient | undefined {

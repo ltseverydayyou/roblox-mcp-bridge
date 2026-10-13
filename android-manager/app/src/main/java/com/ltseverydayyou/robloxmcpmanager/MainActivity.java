@@ -77,6 +77,7 @@ public final class MainActivity extends Activity {
     private boolean automaticRuntimeCheckStarted;
     private boolean automaticManagerCheckStarted;
     private boolean runtimeUpdateCheckRunning;
+    private Thread loaderCopyThread;
     private TextView gptFilesSummary;
     private LinearLayout gptFilesContainer;
     private File pendingGptExport;
@@ -149,6 +150,10 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (loaderCopyThread != null) {
+            loaderCopyThread.interrupt();
+            loaderCopyThread = null;
+        }
         for (ObjectAnimator animator : busyStatusAnimators.values()) animator.cancel();
         busyStatusAnimators.clear();
         super.onDestroy();
@@ -1086,48 +1091,27 @@ public final class MainActivity extends Activity {
     }
 
     private void copyLoader() {
-        String loader = "getgenv().BridgeURL = \"127.0.0.1:" + port() + "\"\n"
-            + "getgenv().DisableWebSocket = true\n"
-            + "\n"
-            + "if getgenv().MCP_AutoReconnect then\n"
-            + "\treturn\n"
-            + "end\n"
-            + "\n"
-            + "getgenv().MCP_AutoReconnect = true\n"
-            + "\n"
-            + "while getgenv().MCP_AutoReconnect do\n"
-            + "\tlocal Success, Source = pcall(function()\n"
-            + "\t\treturn game:HttpGet(\"http://\" .. getgenv().BridgeURL .. \"/script.luau\")\n"
-            + "\tend)\n"
-            + "\n"
-            + "\tif not Success or type(Source) ~= \"string\" or Source == \"\" then\n"
-            + "\t\twarn(\"[Roblox MCP] Connector download failed: \" .. tostring(Source))\n"
-            + "\t\ttask.wait(2)\n"
-            + "\t\tcontinue\n"
-            + "\tend\n"
-            + "\n"
-            + "\tlocal Bridge, CompileError = loadstring(Source)\n"
-            + "\n"
-            + "\tif not Bridge then\n"
-            + "\t\twarn(\"[Roblox MCP] Connector compile failed: \" .. tostring(CompileError))\n"
-            + "\t\ttask.wait(2)\n"
-            + "\t\tcontinue\n"
-            + "\tend\n"
-            + "\n"
-            + "\tgetgenv().MCP_Loaded = false\n"
-            + "\n"
-            + "\tlocal Ran, RuntimeError = pcall(Bridge)\n"
-            + "\tif not Ran then\n"
-            + "\t\twarn(\"[Roblox MCP] Connector stopped: \" .. tostring(RuntimeError))\n"
-            + "\tend\n"
-            + "\n"
-            + "\tgetgenv().MCP_Loaded = false\n"
-            + "\n"
-            + "\ttask.wait(2)\n"
-            + "end";
-        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        clipboard.setPrimaryClip(ClipData.newPlainText("Roblox MCP executor loader", loader));
-        toast("Executor connection code copied");
+        if (loaderCopyThread != null) return;
+        int targetPort = port();
+        toast("Fetching current executor script...");
+        loaderCopyThread = new Thread(() -> {
+            try {
+                String loader = ConnectorLoader.fetch(targetPort);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Roblox MCP executor loader", loader));
+                    toast("Current executor script copied");
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) showMessage("Could not copy script", error.getMessage());
+                });
+            } finally {
+                runOnUiThread(() -> loaderCopyThread = null);
+            }
+        }, "mcp-loader-copy");
+        loaderCopyThread.start();
     }
 
     private void copyPcRelayArguments() {

@@ -5,6 +5,7 @@ export type InstanceRole = "primary" | "secondary";
 export interface RobloxClient {
   clientId: string;
   sessionId?: string;
+  transportId?: string;
   username: string;
   userId: number;
   displayName?: string;

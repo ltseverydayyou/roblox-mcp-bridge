@@ -1,14 +1,20 @@
---// Variables \\--
-if getgenv().MCP_Loaded == true then
+local Env = getgenv()
+local prior = Env.MCP_Connector
+if type(prior) == "table" and prior.Running then
+    Env.MCP_Loaded = true
     return
 end
 
-getgenv().MCP_Loaded = true
+local Owner = { Running = true }
+Env.MCP_Connector = Owner
+Env.MCP_Loaded = true
+if Env.MCP_AutoReconnect == nil then Env.MCP_AutoReconnect = true end
 
-local BridgeURL = getgenv().BridgeURL or getgenv().bridgeurl or ... or "localhost:16384"
-getgenv().BridgeURL = BridgeURL
-getgenv().bridgeurl = BridgeURL
+local BridgeURL = Env.BridgeURL or Env.bridgeurl or ... or "localhost:16384"
+Env.BridgeURL = BridgeURL
+Env.bridgeurl = BridgeURL
 
+local function RunConnector()
 --// Wait for game to load \\--
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -506,7 +512,6 @@ end
 
 --// Compatibility Check \\--
 local WebSocketConnect = ResolveCallable("websocket")
-local WebSocketAvailable = WebSocketConnect ~= nil and getgenv().DisableWebSocket ~= true
 
 --// Registration Info \\--
 local function GenerateSessionGuid()
@@ -601,7 +606,9 @@ local function GetPlatformName()
     return platform
 end
 
+local RegInfo
 local function GetRegistrationInfo()
+    if RegInfo then return table.clone(RegInfo) end
     local player = Players.LocalPlayer
     local placeName = "Unknown"
     pcall(function()
@@ -611,7 +618,7 @@ local function GetRegistrationInfo()
 
     local executorName, executorVersion = GetExecutorInfo()
 
-    return {
+    RegInfo = {
         type = "register",
         username = player and player.Name or "Unknown",
         userId = player and player.UserId or 0,
@@ -629,6 +636,7 @@ local function GetRegistrationInfo()
         protocolVersion = 2,
         ready = false,
     }
+    return table.clone(RegInfo)
 end
 
 --// Base Bridge Class \\--
@@ -665,7 +673,7 @@ local BaseBridge = {}; do
         local callback = self.Callbacks[data.type]
         if not callback then return self:FormatResponse("UNSUPPORTED_TOOL: " .. tostring(data.type), data.id, true) end
         self.InFlight = self.InFlight or {}
-        if data.id and self.InFlight[data.id] then return self:FormatResponse("REQUEST_IN_PROGRESS: this command is already executing", data.id, true) end
+        if data.id and self.InFlight[data.id] then return nil end
         if data.id then self.InFlight[data.id] = true end
         local success, result = pcall(callback, data)
         if data.id then self.InFlight[data.id] = nil end
@@ -693,305 +701,252 @@ local BaseBridge = {}; do
         return { output = LuaEncode(output, { Prettify = false }), data = SerializeData(message), success = true, id = id, clientId = self.ClientId }
     end
 
-    function BaseBridge:IsAlive()
-        local success, result = pcall(function()
-            local response
-            local thread = task.spawn(function()
-                local success, data = pcall(ExecutorRequest, {
-                    Url = "http://" .. BridgeURL,
-                    Method = "GET"
-                })
-
-                if success then
-                    response = data
-                end
-            end)
-
-            local start = os.clock()
-            repeat task.wait(0.05) until response ~= nil or os.clock() - start > 5
-
-            if response == nil then
-                task.cancel(thread)
-                return false
-            end
-    
-            -- 426 = Upgrade Required (WebSocket), 200 = HTTP mode
-            local status = GetResponseStatus(response)
-            if status == 426 or status == 200 then
-                return true
-            end
-    
-            return false
-        end)
-    
-        if not success then
-            return false
-        end
-    
-        return result
-    end
 end
 
---// WebSocket Bridge \\--
-local WebSocketBridge = setmetatable({}, {__index = BaseBridge}); do
-    WebSocketBridge.__index = WebSocketBridge
-    
-    function WebSocketBridge.new()
-        local self = setmetatable({}, WebSocketBridge)
-    
-        --// Yield until the server is alive with exponential backoff \\--
-        local retryDelay = 0.5
-        local maxRetryDelay = 5
-        local maxAttempts = 10
-        local attempts = 0
-        
-        while not self:IsAlive() do
-            attempts += 1
-            if attempts >= maxAttempts then
-                error("Failed to connect to bridge server after " .. maxAttempts .. " attempts")
-            end
-            task.wait(retryDelay)
-            retryDelay = math.min(retryDelay * 1.5, maxRetryDelay)
+local function TimedCall(fn, limit, late, ...)
+    local args = table.pack(...)
+    local done, expired, ok, value = false, false, false, nil
+    local thread = task.spawn(function()
+        local ran, result = pcall(fn, table.unpack(args, 1, args.n))
+        if expired then
+            if ran and late then pcall(late, result) end
+            return
         end
-    
-        --// Connect to the server with timeout \\--
-        local wsConnection = nil
-        local connectionThread = task.spawn(function()
-            local success, result = pcall(function()
-                return WebSocketConnect("ws://" .. BridgeURL)
-            end)
-            if success then
-                wsConnection = result
+        ok, value, done = ran, result, true
+    end)
+    local deadline = os.clock() + limit
+    while not done and Owner.Running and os.clock() < deadline do task.wait(0.05) end
+    if not done then
+        expired = true
+        if not late then pcall(task.cancel, thread) end
+        return false, "transport operation timed out"
+    end
+    return ok, value
+end
+
+local function BridgeRequest(options, limit)
+    if type(ExecutorRequest) ~= "function" then return nil, "executor HTTP request API unavailable" end
+    local ok, value = TimedCall(ExecutorRequest, limit or 8, nil, options)
+    if not ok then return nil, tostring(value) end
+    return value
+end
+
+function BaseBridge:IsRunning()
+    return Owner.Running and getgenv().MCP_Connector == Owner and getgenv().MCP_AutoReconnect ~= false
+end
+
+function BaseBridge:StopTransport()
+    self.Connected = false
+    self.Epoch += 1
+    local socket = self.WebSocket
+    self.WebSocket = nil
+    for _, link in self.Links do pcall(function() link:Disconnect() end) end
+    table.clear(self.Links)
+    if self.PollThread then pcall(task.cancel, self.PollThread) self.PollThread = nil end
+    if socket then task.spawn(function() pcall(function() socket:Close() end) end) end
+end
+
+function BaseBridge:Registration()
+    local info = GetRegistrationInfo()
+    info.ready = self.Ready == true
+    info.transportId = self.LinkId
+    info.supportedTools = {}
+    for name in self.Callbacks do table.insert(info.supportedTools, name) end
+    return info
+end
+
+function BaseBridge:QueueResponse(response)
+    if not response or not response.id then return end
+    if not self.Outbox[response.id] then
+        if #self.OutOrder >= 200 then
+            self.Outbox[table.remove(self.OutOrder, 1)] = nil
+        end
+        table.insert(self.OutOrder, response.id)
+    end
+    self.Outbox[response.id] = response
+end
+
+function BaseBridge:Receive(data, epoch)
+    if self.Epoch ~= epoch or not self.Connected or type(data) ~= "table" then return end
+    self.LastRecv = os.clock()
+    if data.type == "registered" then
+        if type(data.clientId) == "string" and data.clientId ~= "" then self.ClientId = data.clientId end
+        return
+    end
+    if data.type == "heartbeat-ack" then return end
+    if type(data.id) ~= "string" or type(data.type) ~= "string" then return end
+    task.defer(function()
+        if self.Epoch ~= epoch or not self.Connected or not self:IsRunning() then return end
+        local ok, response = pcall(self.HandleMessage, self, data)
+        if not ok then response = { id = data.id, error = tostring(response), success = false } end
+        self:QueueResponse(response)
+    end)
+end
+
+function BaseBridge:FlushResponse()
+    local id = self.OutOrder[1]
+    local response = id and self.Outbox[id]
+    if not response or not self.Connected then return end
+    response.clientId = self.ClientId
+    local ok, body = pcall(HttpService.JSONEncode, HttpService, response)
+    if not ok then
+        body = HttpService:JSONEncode({ id = id, clientId = self.ClientId, error = tostring(body), success = false })
+    end
+    local epoch = self.Epoch
+    local sent = false
+    if self.Transport == "ws" then
+        local socket = self.WebSocket
+        sent = TimedCall(function() socket:Send(body) end, 5)
+        if not sent and self.Epoch == epoch then self.Connected = false end
+    else
+        local result = BridgeRequest({
+            Url = "http://" .. BridgeURL .. "/respond",
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = body,
+        }, 6)
+        sent = GetResponseStatus(result) == 200
+    end
+    if sent and self.Outbox[id] == response then
+        self.Outbox[id] = nil
+        table.remove(self.OutOrder, 1)
+    elseif self.Epoch == epoch then
+        self.SendFails += 1
+        if self.SendFails >= 3 then self.Connected = false end
+        task.wait(0.5)
+    end
+    if sent then self.SendFails = 0 end
+end
+
+function BaseBridge:OpenWebSocket()
+    local epoch = self.Epoch
+    local ok, socket = TimedCall(function()
+        return WebSocketConnect("ws://" .. BridgeURL)
+    end, 5, function(value)
+        if value then value:Close() end
+    end)
+    if not ok or not socket then error("WebSocket connection failed: " .. tostring(socket)) end
+    if not self:IsRunning() then
+        task.spawn(function() pcall(function() socket:Close() end) end)
+        error("connector stopped")
+    end
+    self.WebSocket = socket
+    self.Transport = "ws"
+    self.Connected = true
+    self.ClientId = nil
+    self.LastRecv = os.clock()
+    self.LastBeat = 0
+    local bound, err = pcall(function()
+        table.insert(self.Links, socket.OnMessage:Connect(function(message)
+            local parsed, data = pcall(HttpService.JSONDecode, HttpService, message)
+            if parsed then self:Receive(data, epoch) end
+        end))
+        table.insert(self.Links, socket.OnClose:Connect(function()
+            if self.Epoch == epoch then self.Connected = false end
+        end))
+        local sent, fail = TimedCall(function() socket:Send(HttpService:JSONEncode(self:Registration())) end, 5)
+        if not sent then error(fail) end
+    end)
+    if not bound then error(err) end
+    local deadline = os.clock() + 5
+    while self.Connected and not self.ClientId and self:IsRunning() and os.clock() < deadline do task.wait(0.05) end
+    if not self.ClientId or not self.Connected then error("WebSocket registration was not acknowledged") end
+end
+
+function BaseBridge:OpenHttp()
+    local epoch = self.Epoch
+    local result, err = BridgeRequest({
+        Url = "http://" .. BridgeURL .. "/register",
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = HttpService:JSONEncode(self:Registration()),
+    })
+    if GetResponseStatus(result) ~= 200 then error("HTTP bridge registration failed: " .. tostring(err or GetResponseStatus(result))) end
+    local data = HttpService:JSONDecode(GetResponseBody(result) or "")
+    if type(data) ~= "table" or type(data.clientId) ~= "string" or data.clientId == "" then error("HTTP registration returned no clientId") end
+    if not self:IsRunning() then error("connector stopped") end
+    self.ClientId = data.clientId
+    self.Transport = "http"
+    self.Connected = true
+    self.PollThread = task.spawn(function()
+        local ok, err = pcall(function()
+            local fails, seq = 0, 0
+            while self:IsRunning() and self.Connected and self.Epoch == epoch do
+                seq += 1
+                local response = BridgeRequest({
+                    Url = "http://" .. BridgeURL .. "/poll?clientId=" .. self.ClientId .. "&transportId=" .. self.LinkId .. "&waitMs=1500&seq=" .. tostring(seq),
+                    Method = "GET",
+                    Headers = { ["Cache-Control"] = "no-cache" },
+                }, 6)
+                if self.Epoch ~= epoch or not self:IsRunning() then break end
+                local status = GetResponseStatus(response)
+                local valid = status == 204
+                if status == 200 then
+                    local parsed, commands = pcall(HttpService.JSONDecode, HttpService, GetResponseBody(response) or "")
+                    valid = parsed and type(commands) == "table"
+                    if valid then
+                        if commands.type then commands = { commands } end
+                        for _, command in commands do self:Receive(command, epoch) end
+                    end
+                end
+                if valid then
+                    fails = 0
+                else
+                    fails += 1
+                    if status == 404 or status == 409 or fails >= 3 then self.Connected = false break end
+                end
+                task.wait(valid and 0.05 or math.min(2, 0.5 * fails))
             end
         end)
-        
-        local connectionStart = os.clock()
-        repeat task.wait(0.05) until wsConnection ~= nil or os.clock() - connectionStart > 5
-        
-        if wsConnection == nil then
-            task.cancel(connectionThread)
-            error("WebSocket connection timed out after 5 seconds")
+        if self.Epoch == epoch then
+            self.Connected = false
+            if not ok then warn("[Roblox MCP] HTTP polling failed: " .. tostring(err)) end
         end
-        
-        self.WebSocket = wsConnection
-        self.Connected = true
-        self.Callbacks = {}
-        self.ClientId = nil
+    end)
+end
 
-        --// Send registration \\--
-        self.WebSocket:Send(HttpService:JSONEncode(GetRegistrationInfo()))
+function BaseBridge:Connect()
+    self:StopTransport()
+    self.LinkId = GenerateSessionGuid()
+    self.SendFails = 0
+    if WebSocketConnect and getgenv().DisableWebSocket ~= true and not self.HttpOnly then
+        local ok, err = pcall(self.OpenWebSocket, self)
+        if ok then return end
+        self.HttpOnly = true
+        warn("[Roblox MCP] WebSocket failed; switching to HTTP: " .. tostring(err))
+        self:StopTransport()
+        self.LinkId = GenerateSessionGuid()
+    end
+    self:OpenHttp()
+end
 
-        self.AliveThread = task.spawn(function()
-            local consecutiveFailures = 0
-            while task.wait(1) do
-                if not self.Connected then
-                    continue
-                end
-
-                if self:IsAlive() then
-                    consecutiveFailures = 0
-                    continue
-                end
-
-                consecutiveFailures += 1
-                if consecutiveFailures < 3 then
-                    continue
-                end
-                
+function BaseBridge:WaitForDisconnect()
+    while self:IsRunning() and self.Connected do
+        if self.Transport == "ws" then
+            if os.clock() - self.LastRecv > 15 then
                 self.Connected = false
                 break
             end
-    
-            pcall(function()
-                self.WebSocket:Close()
-            end)
-        end)
-    
-        --// On Message \\--
-        self.WebSocket.OnMessage:Connect(function(message)
-            local data = HttpService:JSONDecode(message)
-
-            --// Handle registration response \\--
-            if data.type == "registered" then
-                self.ClientId = data.clientId
-                return
+            if os.clock() - self.LastBeat >= 5 then
+                self.LastBeat = os.clock()
+                local socket = self.WebSocket
+                local sent = TimedCall(function() socket:Send(HttpService:JSONEncode({ type = "heartbeat" })) end, 5)
+                if not sent then self.Connected = false break end
             end
-
-            local response = self:HandleMessage(data)
-            if response then
-                self.WebSocket:Send(HttpService:JSONEncode(response))
-            end
-        end)
-    
-        --// On Close \\--
-        self.WebSocket.OnClose:Connect(function()
-            self.Connected = false
-        end)
-    
-        return self
-    end
-    
-    function WebSocketBridge:WaitForDisconnect()
-        while self.Connected do
-            task.wait(0.1)
         end
+        task.wait(0.1)
     end
+    if self.Transport == "ws" and self:IsRunning() then self.HttpOnly = true end
 end
 
---// HTTP Polling Bridge \\--
-local HTTPBridge = setmetatable({}, {__index = BaseBridge}); do
-    HTTPBridge.__index = HTTPBridge
-    
-    function HTTPBridge.new()
-        local self = setmetatable({}, HTTPBridge)
-    
-        --// Yield until the server is alive with exponential backoff \\--
-        local retryDelay = 0.5
-        local maxRetryDelay = 5
-        local maxAttempts = 10
-        local attempts = 0
-        
-        while not self:IsAlive() do
-            attempts += 1
-            if attempts >= maxAttempts then
-                error("Failed to connect to bridge server after " .. maxAttempts .. " attempts")
-            end
-            task.wait(retryDelay)
-            retryDelay = math.min(retryDelay * 1.5, maxRetryDelay)
-        end
-    
-        self.Connected = true
-        self.Callbacks = {}
-        self.PollInterval = 0.1
-        self.ClientId = nil
-
-        --// Register with the server \\--
-        local registered, registrationError = pcall(function()
-            local regResponse = ExecutorRequest({
-                Url = "http://" .. BridgeURL .. "/register",
-                Method = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body = HttpService:JSONEncode(GetRegistrationInfo()),
-            })
-            local status = GetResponseStatus(regResponse)
-            local body = GetResponseBody(regResponse)
-            if status ~= 200 then
-                error("bridge returned HTTP " .. tostring(status or "unknown"))
-            end
-            if type(body) ~= "string" or body == "" then
-                error("bridge returned no registration body")
-            end
-            local regData = HttpService:JSONDecode(body)
-            if type(regData.clientId) ~= "string" or regData.clientId == "" then
-                error("bridge returned no clientId")
-            end
-            self.ClientId = regData.clientId
-        end)
-        if not registered then
-            error("HTTP bridge registration failed: " .. tostring(registrationError))
-        end
-    
-        --// Start polling thread \\--
-        self.PollThread = task.spawn(function()
-            local consecutiveFailures = 0
-            
-            while self.Connected do
-                local gotCommands = false
-                local success, _ = pcall(function()
-                    local pollUrl = "http://" .. BridgeURL .. "/poll"
-                    if self.ClientId then
-                        pollUrl = pollUrl .. "?clientId=" .. self.ClientId
-                    end
-                    local response = ExecutorRequest({
-                        Url = pollUrl,
-                        Method = "GET"
-                    })
-
-                    --// Server might be down \\--
-                    local status = GetResponseStatus(response)
-                    if status ~= 204 and status ~= 200 then
-                        consecutiveFailures += 1
-                        if consecutiveFailures >= 3 then
-                            self.Connected = false
-                        end
-
-                        return
-                    end
-                    
-                    consecutiveFailures = 0
-    
-                    --// Handle response \\--
-                    local responseBody = GetResponseBody(response)
-                    if responseBody and responseBody ~= "" then
-                        local data = HttpService:JSONDecode(responseBody)
-                        local commands = {}
-                        if typeof(data) == "table" and data.type == nil and #data > 0 then
-                            commands = data
-                        elseif typeof(data) == "table" and data.type ~= nil then
-                            commands = { data }
-                        end
-
-                        for _, command in ipairs(commands) do
-                            gotCommands = true
-                            task.spawn(function()
-                                local result = self:HandleMessage(command)
-                                if result == nil then return end
-
-                                --// Send response back \\--
-                                ExecutorRequest({
-                                    Url = "http://" .. BridgeURL .. "/respond",
-                                    Method = "POST",
-                                    Headers = {
-                                        ["Content-Type"] = "application/json"
-                                    },
-                                    Body = HttpService:JSONEncode(result)
-                                })
-                            end)
-                        end
-                    end
-                end)
-    
-                if not success then
-                    consecutiveFailures += 1
-                    if consecutiveFailures >= 3 then
-                        self.Connected = false
-                    end
-                end
-    
-                if not gotCommands then
-                    task.wait(self.PollInterval)
-                end
-            end
-        end)
-    
-        return self
-    end
-    
-    function HTTPBridge:WaitForDisconnect()
-        while self.Connected do
-            task.wait(0.1)
-        end
-    end
-end
-
---// Create Bridge \\--
 local function CreateBridge()
-    if typeof(ExecutorRequest) ~= "function" then
-        error("Executor HTTP request API unavailable; expected request, http_request, httprequest, syn.request, or http.request")
-    end
-
-    if WebSocketAvailable then
-        local success, bridge = pcall(function()
-            return WebSocketBridge.new()
-        end)
-        
-        if success then
-            return bridge
-        end
-    end
-
-    return HTTPBridge.new()
+    return setmetatable({
+        Callbacks = {}, Links = {}, Outbox = {}, OutOrder = {},
+        Replies = {}, ReplyOrder = {}, InFlight = {},
+        Connected = false, Epoch = 0, SendFails = 0,
+    }, BaseBridge)
 end
+
 
 --// Ratelimiter \\--
 
@@ -1139,6 +1094,14 @@ local MaxImmediateScriptMappingRetries = 3
 local ReconcileScriptHierarchyMetadata
 local QueueScriptForMapping
 
+Owner.Cleanup = function()
+    ActiveBridge = nil
+    if Owner.MapTask then pcall(task.cancel, Owner.MapTask) end
+    if ScriptDescendantAddedConnection then pcall(function() ScriptDescendantAddedConnection:Disconnect() end) end
+    if UploadQueueThread then pcall(task.cancel, UploadQueueThread) end
+    if MappedSourceLimiter then pcall(MappedSourceLimiter.Destroy, MappedSourceLimiter) end
+end
+
 local function IsScriptMappingTransportReady(clientId)
     return (
         ActiveBridge ~= nil and
@@ -1152,7 +1115,7 @@ local function UploadScriptSourceBatch(clientId, scripts, hasFinishedMapping)
     if not clientId then return false end
     if not IsScriptMappingTransportReady(clientId) then return false end
 
-    local ok, response = pcall(ExecutorRequest, {
+    local response = BridgeRequest({
         Url = "http://" .. BridgeURL .. "/script-sources",
         Method = "POST",
         Headers = {
@@ -1168,7 +1131,7 @@ local function UploadScriptSourceBatch(clientId, scripts, hasFinishedMapping)
         })
     })
 
-    return ok and response and GetResponseStatus(response) == 200
+    return response and GetResponseStatus(response) == 200
 end
 
 local function PublishScriptMappingStatus(hasFinishedMapping)
@@ -1183,7 +1146,7 @@ local function StartUploadQueue()
     if UploadQueueThread then return end
 
     UploadQueueThread = task.spawn(function()
-        while true do
+        while Owner.Running do
             if #UploadQueue == 0 or not IsScriptMappingTransportReady(ScriptSourceUploadClientId) then
                 task.wait(UploadFlushInterval)
                 continue
@@ -1812,21 +1775,6 @@ local function ResetScriptMappingState(clientId)
     table.clear(UploadQueueDebugIds)
 end
 
-local function WaitForBridgeClientId(Bridge)
-    local deadline = os.clock() + 5
-    repeat
-        if Bridge.ClientId then
-            return Bridge.ClientId
-        end
-        if not Bridge.Connected then
-            return nil
-        end
-        task.wait(0.05)
-    until os.clock() > deadline
-
-    return nil
-end
-
 local PreviousAgent = getgenv().MCP_AgentRuntime
 local Agent = loadstring(game:HttpGet("http://" .. BridgeURL .. "/agent-runtime.luau"))()({
     clean = SerializeData,
@@ -1858,33 +1806,10 @@ local Agent = loadstring(game:HttpGet("http://" .. BridgeURL .. "/agent-runtime.
 
 if PreviousAgent then pcall(PreviousAgent.close) end
 getgenv().MCP_AgentRuntime = Agent
+Owner.Agent = Agent
 
---// Main Loop \\--
-while true do
-    local success, Bridge = pcall(CreateBridge)
-    
-    if not success then
-        task.wait(3)
-        continue
-    end
-
-    local clientId = WaitForBridgeClientId(Bridge)
-    if clientId then
-        ActiveBridge = Bridge
-        StartUploadQueue()
-
-        if ScriptSourceUploadClientId ~= clientId then
-            ResetScriptMappingState(clientId)
-        end
-
-        if not getgenv().DisableInitialScriptDecompMapping then
-            StartScriptMapping(clientId)
-        else
-            HasStartedMapping = true
-            ScriptSourceUploadClientId = clientId
-            PublishScriptMappingStatus(true)
-        end
-    end
+local Bridge = CreateBridge()
+Owner.Bridge = Bridge
 
     Bridge:BindToType("execute", function(data) return Agent.start(data, false) end)
     Bridge:BindToType("run-script", function(data) return Agent.start(data, true) end)
@@ -3935,21 +3860,65 @@ while true do
     end)
 
     Bridge.Ready = true
-    local ready = GetRegistrationInfo()
-    ready.ready = true
-    ready.supportedTools = {}
-    for name in Bridge.Callbacks do table.insert(ready.supportedTools, name) end
-    if Bridge.WebSocket then
-        Bridge.WebSocket:Send(HttpService:JSONEncode(ready))
-    else
-        ExecutorRequest({ Url = "http://" .. BridgeURL .. "/register", Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode(ready) })
+    local sender = task.spawn(function()
+        while Bridge:IsRunning() do
+            if Bridge.Connected then
+                local ok, err = pcall(Bridge.FlushResponse, Bridge)
+                if not ok then
+                    Bridge.Connected = false
+                    warn("[Roblox MCP] Response delivery failed: " .. tostring(err))
+                end
+            end
+            task.wait(0.1)
+        end
+    end)
+    local delay = 0.5
+    while Bridge:IsRunning() do
+        local ok, err = pcall(Bridge.Connect, Bridge)
+        if ok then
+            local clientId = Bridge.ClientId
+            ActiveBridge = Bridge
+            local epoch = Bridge.Epoch
+            Owner.MapTask = task.defer(function()
+                if Bridge.Epoch ~= epoch or not Bridge:IsRunning() then return end
+                local mapped, err = pcall(function()
+                    StartUploadQueue()
+                    if ScriptSourceUploadClientId ~= clientId then ResetScriptMappingState(clientId) end
+                    if not getgenv().DisableInitialScriptDecompMapping then
+                        StartScriptMapping(clientId)
+                    else
+                        HasStartedMapping = true
+                        ScriptSourceUploadClientId = clientId
+                        PublishScriptMappingStatus(true)
+                    end
+                end)
+                if not mapped then warn("[Roblox MCP] Script mapping failed: " .. tostring(err)) end
+            end)
+            delay = 0.5
+            Bridge:WaitForDisconnect()
+        else
+            warn("[Roblox MCP] Reconnecting: " .. tostring(err))
+        end
+        Bridge:StopTransport()
+        if Bridge:IsRunning() then
+            task.wait(delay + math.random() * 0.25)
+            delay = math.min(10, delay * 2)
+        end
     end
-
-    Bridge:WaitForDisconnect()
-
-    if ActiveBridge == Bridge then
-        ActiveBridge = nil
-    end
-    
-    task.wait(1)
+    Bridge:StopTransport()
+    pcall(task.cancel, sender)
 end
+
+local ok, err = pcall(RunConnector)
+Owner.Running = false
+if Owner.Bridge then Owner.Bridge:StopTransport() end
+if Owner.Cleanup then pcall(Owner.Cleanup) end
+if Owner.Agent then
+    pcall(Owner.Agent.close)
+    if Env.MCP_AgentRuntime == Owner.Agent then Env.MCP_AgentRuntime = nil end
+end
+if Env.MCP_Connector == Owner then
+    Env.MCP_Connector = nil
+    Env.MCP_Loaded = false
+end
+if not ok then error(err, 0) end

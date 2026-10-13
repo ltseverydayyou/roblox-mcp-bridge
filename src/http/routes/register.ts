@@ -15,6 +15,7 @@ interface RegisterBody {
   robloxVersion?: string;
   platform?: string;
   sessionId?: string;
+  transportId?: string;
   connectorVersion?: string;
   protocolVersion?: number;
   ready?: boolean;
@@ -37,6 +38,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       robloxVersion: info.robloxVersion,
       platform: info.platform,
       sessionId: info.sessionId,
+      transportId: info.transportId,
       connectorVersion: info.connectorVersion,
       protocolVersion: info.protocolVersion,
       ready: info.ready,
@@ -44,7 +46,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       transport: "http",
     });
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ clientId }));
+    res.end(JSON.stringify({ clientId, pollWaitMs: 1500 }));
   } catch {
     res.writeHead(400);
     res.end("Invalid JSON");

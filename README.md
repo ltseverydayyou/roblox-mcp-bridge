@@ -352,39 +352,13 @@ The installer prints this for you. Put it in your executor or Auto Execute:
 
 ```lua
 getgenv().BridgeURL = "127.0.0.1:16384"
-
-if getgenv().MCP_AutoReconnect then
-    return
-end
-
+getgenv().DisableWebSocket = false
 getgenv().MCP_AutoReconnect = true
-
-while getgenv().MCP_AutoReconnect do
-    local Success, Source = pcall(function()
-        return game:HttpGet("http://" .. getgenv().BridgeURL .. "/script.luau")
-    end)
-
-    if not Success or type(Source) ~= "string" or Source == "" then
-        task.wait(2)
-        continue
-    end
-
-    local Bridge = loadstring(Source)
-
-    if not Bridge then
-        task.wait(2)
-        continue
-    end
-
-    getgenv().MCP_Loaded = false
-
-    pcall(Bridge)
-
-    getgenv().MCP_Loaded = false
-
-    task.wait(2)
-end
+loadstring(game:HttpGet("http://" .. getgenv().BridgeURL .. "/script.luau"))()
 ```
+
+The connector reconnects automatically and falls back to HTTP if WebSocket fails. Saved loaders with the old reconnect loop still work; they wait for the same connector without starting another transport. Set `getgenv().MCP_AutoReconnect = false` to stop it.
+
 
 **Optional settings** (set before the `loadstring`):
 

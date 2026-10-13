@@ -4,11 +4,11 @@ import { getClientById } from "../../bridge/handlers/shared/registry.js";
 import { HTTP_POLL_TIMEOUT } from "../../config.js";
 
 function sendCommands(res: ServerResponse, commands: string[]): void {
-  res.writeHead(200, { "Content-Type": "application/json" });
+  res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end("[" + commands.join(",") + "]");
 }
 
-export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
+export function GET(_req: IncomingMessage, res: ServerResponse, url: URL): void {
   const clientId = url.searchParams.get("clientId");
   if (!clientId) {
     res.writeHead(400);
@@ -22,8 +22,14 @@ export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
     res.end("Unknown clientId");
     return;
   }
+  if (client.transport !== "http" || (client.transportId && url.searchParams.get("transportId") !== client.transportId)) {
+    res.writeHead(409);
+    res.end("Transport replaced; register again");
+    return;
+  }
 
   client.lastHttpPoll = Date.now();
+  client.pendingPollResolve?.([]);
 
   if (client.pendingHttpCommands.length > 0) {
     const commands = takeHttpCommands(client);
@@ -31,31 +37,36 @@ export function GET(req: IncomingMessage, res: ServerResponse, url: URL): void {
     return;
   }
 
-  client.pendingPollResolve?.([]);
-
   let done = false;
-  const finish = (commands: string[]): void => {
+  const closed = (): void => {
     if (done) return;
     done = true;
     clearTimeout(timer);
     if (client.pendingPollResolve === finish) client.pendingPollResolve = null;
-
+  };
+  const finish = (commands: string[]): void => {
+    if (done) return;
+    if (res.destroyed || res.writableEnded) {
+      if (commands.length > 0) client.pendingHttpCommands.unshift(...commands);
+      closed();
+      return;
+    }
+    done = true;
+    clearTimeout(timer);
+    res.removeListener("close", closed);
+    if (client.pendingPollResolve === finish) client.pendingPollResolve = null;
+    client.lastHttpPoll = Date.now();
     if (commands.length === 0) {
-      res.writeHead(204);
+      res.writeHead(204, { "Cache-Control": "no-store" });
       res.end();
       return;
     }
-
     sendCommands(res, commands);
   };
 
-  const timer = setTimeout(() => finish([]), HTTP_POLL_TIMEOUT);
+  const requestedWait = Number(url.searchParams.get("waitMs") ?? HTTP_POLL_TIMEOUT);
+  const waitMs = Number.isFinite(requestedWait) ? Math.max(100, Math.min(HTTP_POLL_TIMEOUT, requestedWait)) : HTTP_POLL_TIMEOUT;
+  const timer = setTimeout(() => finish([]), waitMs);
   client.pendingPollResolve = finish;
-
-  req.on("close", () => {
-    if (done) return;
-    done = true;
-    clearTimeout(timer);
-    if (client.pendingPollResolve === finish) client.pendingPollResolve = null;
-  });
+  res.once("close", closed);
 }

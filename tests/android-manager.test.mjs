@@ -8,6 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
 const javaRoot = "android-manager/app/src/main/java/com/ltseverydayyou/robloxmcpmanager";
 const mainActivity = read(`${javaRoot}/MainActivity.java`);
+const connectorLoader = read(`${javaRoot}/ConnectorLoader.java`);
 const bridgeService = read(`${javaRoot}/BridgeService.java`);
 const screenshotService = read(`${javaRoot}/AndroidScreenshotService.java`);
 const externalSettings = read(`${javaRoot}/ExternalSettings.java`);
@@ -212,8 +213,8 @@ test("Android manager detects refreshed same-version APKs by installed APK diges
   assert.match(updateChecker, /String updateKey\(\)/);
   assert.match(mainActivity, /result\.updateKey\(\)/);
   assert.match(bridgeService, /ManagerUpdateChecker\.isUpdateAvailable\(this, result\)/);
-  assert.match(gradle, /versionCode 35/);
-  assert.match(gradle, /versionName "0\.5\.7"/);
+  assert.match(gradle, /versionCode 36/);
+  assert.match(gradle, /versionName "0\.5\.8"/);
 });
 
 test("Android manager chooses the highest published APK version instead of the first release asset", () => {
@@ -226,13 +227,12 @@ test("embedded bridge and executor loader stay on Android localhost", () => {
   assert.match(entrypoint, /bridgeHost = process\.argv\[5\] \|\| "127\.0\.0\.1"/);
   assert.match(entrypoint, /ROBLOX_MCP_HOST = bridgeHost/);
   assert.match(entrypoint, /ROBLOX_MCP_UPDATE_CHECK = "false"/);
-  assert.match(mainActivity, /BridgeURL = \\"127\.0\.0\.1:/);
+  assert.match(connectorLoader, /127\.0\.0\.1:/);
   assert.match(mainActivity, /http:\/\/127\.0\.0\.1:/);
-  assert.match(mainActivity, /MCP_AutoReconnect/);
-  assert.match(mainActivity, /DisableWebSocket = true/);
-  assert.match(mainActivity, /Connector stopped:/);
-  assert.match(mainActivity, /\/script\.luau/);
-  assert.doesNotMatch(mainActivity, /raw\.githubusercontent\.com/);
+  assert.match(mainActivity, /ConnectorLoader\.fetch\(targetPort\)/);
+  assert.doesNotMatch(mainActivity.slice(mainActivity.indexOf("private void copyLoader()"), mainActivity.indexOf("private void copyPcRelayArguments()")), /while getgenv/);
+  assert.match(connectorLoader, /\/script\.luau/);
+  assert.match(connectorLoader, /raw\.githubusercontent\.com/);
   assert.match(entrypoint, /dist\/android\.js/);
   assert.doesNotMatch(androidEntrypoint, /StdioServerTransport/);
   assert.match(androidEntrypoint, /await boot\(\)/);
