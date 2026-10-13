@@ -82,6 +82,37 @@ test("HTTP clients remain selectable across a long-poll timeout and its retry ga
   assert.equal(resolveTargetClient(id), null);
 });
 
+test("HTTP to WebSocket switching drains undelivered commands once after readiness", () => {
+  const id = registerClient({ ...info, transport: "http", transportId: "http-link" });
+  SendArbitraryDataToClient("get-game-info", {}, "handoff", id);
+  const socket = new Socket();
+  attachSocket(socket);
+  socket.emit("message", JSON.stringify({ ...info, type: "register", ready: false }));
+  assert.equal(getClientById(id).pendingHttpCommands.length, 1);
+  assert.equal(socket.sent.filter(message => message.id === "handoff").length, 0);
+  socket.emit("message", JSON.stringify({ ...info, type: "register", ready: true }));
+  assert.equal(getClientById(id).pendingHttpCommands.length, 0);
+  assert.equal(socket.sent.filter(message => message.id === "handoff").length, 1);
+  socket.emit("message", JSON.stringify({ ...info, type: "register", ready: true }));
+  assert.equal(socket.sent.filter(message => message.id === "handoff").length, 1);
+});
+
+test("a failed WebSocket handoff keeps the unsent command for HTTP fallback", () => {
+  const id = registerClient({ ...info, transport: "http" });
+  SendArbitraryDataToClient("get-game-info", {}, "unsent", id);
+  const socket = new Socket();
+  const send = socket.send.bind(socket);
+  socket.send = text => {
+    if (JSON.parse(text).id === "unsent") throw new Error("socket send failed");
+    send(text);
+  };
+  attachSocket(socket);
+  socket.emit("message", JSON.stringify({ ...info, type: "register" }));
+  assert.equal(getClientById(id).pendingHttpCommands.length, 1);
+  assert.equal(registerClient({ ...info, transport: "http" }), id);
+  assert.equal(JSON.parse(getClientById(id).pendingHttpCommands[0]).id, "unsent");
+});
+
 test("real HTTP long polls survive request completion, release on abort, and recover after registration", async () => {
   const id = registerClient({ ...info, transport: "http", transportId: "first" });
   const server = createServer((req, res) => {
