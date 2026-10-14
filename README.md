@@ -214,7 +214,7 @@ The bridge checks its published version shortly after startup and every six hour
 
 ### Beginner Windows MCP Manager `.exe`
 
-`RobloxMcpManager.exe` is the easiest Windows setup. It is a standalone WebView2 control panel that uses the same HTML/CSS design system, theme controls, animations, cards, toasts, and compact layout as the localhost MCP dashboard. Download it from the [latest GitHub release](https://github.com/ltseverydayyou/roblox-mcp-bridge/releases/latest), open it, then use **Setup → Install / repair** to install/repair prerequisites and the bridge.
+`RobloxMcpManager.exe` is the easiest Windows setup. It is a standalone WebView2 control panel that uses the same HTML/CSS design system, theme controls, animations, cards, toasts, and compact layout as the localhost MCP dashboard. Download it from the [latest GitHub release](https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/releases), open it, then use **Setup → Install / repair** to install/repair prerequisites and the bridge.
 
 ### Android MCP Manager `.apk`
 
