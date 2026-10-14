@@ -21,7 +21,7 @@ if not game:IsLoaded() then
 end
 
 --// Services \\--
-local SR = loadstring(game:HttpGet("https://raw.githubusercontent.com/ltseverydayyou/ltseverydayyou.github.io/refs/heads/main/ServiceResolver.luau"))()
+local SR = loadstring(game:HttpGet("https://gitlab.com/ltseverydayyou/ltseverydayyou.github.io/-/raw/main/ServiceResolver.luau"))()
 
 local RobloxReplicatedStorage: RobloxReplicatedStorage = SR.cs("RobloxReplicatedStorage", cloneref)
 local VirtualInputManager: VirtualInputManager = SR.cs("VirtualInputManager", cloneref)
@@ -739,7 +739,7 @@ local function Notify(message)
         if not Notifs then
             local ok, api = TimedCall(function()
                 Owner.NoticeCall = coroutine.running()
-                local src = game:HttpGet("https://raw.githubusercontent.com/ltseverydayyou/Nameless-Admin/main/NamelessAdminNotifications.lua")
+                local src = game:HttpGet("https://gitlab.com/ltseverydayyou/Nameless-Admin/-/raw/main/NamelessAdminNotifications.lua")
                 local fn = loadstring(src)
                 return fn and fn()
             end, 10)

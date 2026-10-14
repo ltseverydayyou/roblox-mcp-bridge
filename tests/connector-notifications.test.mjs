@@ -66,7 +66,7 @@ local function fixture(mode)
     local stats = { mode = mode or "ok", downloads = 0, calls = 0, shown = {} }
     local game = {}
     function game:HttpGet(url)
-        assert(url == "https://raw.githubusercontent.com/ltseverydayyou/Nameless-Admin/main/NamelessAdminNotifications.lua")
+        assert(url == "https://gitlab.com/ltseverydayyou/Nameless-Admin/-/raw/main/NamelessAdminNotifications.lua")
         stats.downloads += 1
         stats.fetch = coroutine.running()
         if stats.mode == "network" then error("offline") end

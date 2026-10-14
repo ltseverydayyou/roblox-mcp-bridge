@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { SERVER_VERSION } from "../version.js";
 
 const DEFAULT_MANIFEST_URL =
-  "https://raw.githubusercontent.com/ltseverydayyou/roblox-mcp-bridge/main/package.json";
-const REPOSITORY_URL = "https://github.com/ltseverydayyou/roblox-mcp-bridge";
+  "https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/raw/main/package.json";
+const REPOSITORY_URL = "https://gitlab.com/ltseverydayyou/roblox-mcp-bridge";
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const UPDATE_CHECK_TIMEOUT_MS = 8_000;
 const MAX_MANIFEST_BYTES = 256 * 1024;

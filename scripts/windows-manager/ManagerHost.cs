@@ -318,7 +318,7 @@ namespace RobloxMcpWebManager
                     case "reloadBridge": _ = ReloadBridgeAsync(); break;
                     case "copyLoader": _ = CopyLoaderAsync(); break;
                     case "openDashboard": OpenDashboard(); break;
-                    case "openGithub": OpenExternal("https://github.com/ltseverydayyou/roblox-mcp-bridge"); break;
+                    case "openGithub": OpenExternal("https://gitlab.com/ltseverydayyou/roblox-mcp-bridge"); break;
                     case "openRelease": OpenExternal("https://github.com/ltseverydayyou/roblox-mcp-bridge/releases/latest"); break;
                     case "checkManagerUpdate": managerUpdateChecked = false; _ = CheckManagerUpdateAsync(true); break;
                     case "updateManager": _ = InstallManagerUpdateAsync(); break;
