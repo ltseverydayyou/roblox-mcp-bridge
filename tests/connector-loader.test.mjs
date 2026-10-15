@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const tool = name => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", name + (process.platform === "win32" ? ".exe" : "")) : name;
 const available = !spawnSync(tool("javac"), ["-version"], { stdio: "ignore" }).error;
 
-test("Android renders GitHub's shared loader, keeps its custom port, and accepts the legacy loop", { skip: !available }, () => {
+test("Android renders GitLab's shared loader, keeps its custom port, and accepts the legacy loop", { skip: !available }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), "connector-loader-"));
   const source = readFileSync(path.join(root, "src/shared/connector-snippet.mjs"), "utf8");
   const fixture = path.join(dir, "snippet.mjs");

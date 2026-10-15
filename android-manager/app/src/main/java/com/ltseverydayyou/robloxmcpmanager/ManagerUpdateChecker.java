@@ -145,14 +145,14 @@ final class ManagerUpdateChecker {
             HttpURLConnection connection = null;
             try {
                 connection = (HttpURLConnection) new URL(
-                    "https://api.github.com/repos/ltseverydayyou/roblox-mcp-bridge/releases?per_page=20"
+                    GitLabReleases.API + "?per_page=20"
                 ).openConnection();
                 connection.setConnectTimeout(10_000);
                 connection.setReadTimeout(10_000);
-                connection.setRequestProperty("Accept", "application/vnd.github+json");
+                connection.setRequestProperty("Accept", "application/json");
                 connection.setRequestProperty("User-Agent", "roblox-mcp-manager-android");
                 if (connection.getResponseCode() != 200) {
-                    throw new IllegalStateException("GitHub returned HTTP " + connection.getResponseCode());
+                    throw new IllegalStateException("GitLab returned HTTP " + connection.getResponseCode());
                 }
                 StringBuilder json = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(
@@ -166,7 +166,8 @@ final class ManagerUpdateChecker {
                 for (int releaseIndex = 0; releaseIndex < releases.length(); releaseIndex++) {
                     JSONObject release = releases.getJSONObject(releaseIndex);
                     if (release.optBoolean("draft", false) || release.optBoolean("prerelease", false)) continue;
-                    JSONArray assets = release.optJSONArray("assets");
+                    if (release.optBoolean("upcoming_release", false)) continue;
+                    JSONArray assets = GitLabReleases.assets(release);
                     if (assets == null) continue;
                     for (int i = 0; i < assets.length(); i++) {
                         JSONObject asset = assets.getJSONObject(i);
@@ -174,8 +175,8 @@ final class ManagerUpdateChecker {
                         if (!match.matches()) continue;
                         Result candidate = new Result(
                             match.group(1),
-                            asset.getString("browser_download_url"),
-                            asset.optString("digest", "")
+                            GitLabReleases.assetUrl(release, asset),
+                            ""
                         );
                         if (match.group(2) == null) {
                             if (bestStable == null || compareVersions(candidate.version, bestStable.version) > 0) {
@@ -188,7 +189,8 @@ final class ManagerUpdateChecker {
                 }
                 Result selected = bestStable != null ? bestStable : bestDebug;
                 if (selected != null) {
-                    callback.complete(selected, null);
+                    JSONObject metadata = GitLabReleases.metadata(selected.downloadUrl);
+                    callback.complete(new Result(selected.version, selected.downloadUrl, metadata.getString("digest")), null);
                     return;
                 }
                 throw new IllegalStateException("No published release contains an Android manager APK yet.");
@@ -208,11 +210,9 @@ final class ManagerUpdateChecker {
             File activated = null;
             try {
                 Matcher digestMatch = SHA256_DIGEST.matcher(result.digest);
-                if (!digestMatch.matches()) throw new SecurityException("The GitHub release has no usable SHA-256 digest.");
+                if (!digestMatch.matches()) throw new SecurityException("The GitLab release has no usable SHA-256 digest.");
                 URL url = new URL(result.downloadUrl);
-                if (!"https".equalsIgnoreCase(url.getProtocol()) || !"github.com".equalsIgnoreCase(url.getHost())) {
-                    throw new SecurityException("Update download must start from GitHub over HTTPS.");
-                }
+                GitLabReleases.validateDownloadUrl(result.downloadUrl);
                 File directory = UpdateFileProvider.updateDirectory(appContext);
                 if (!directory.isDirectory() && !directory.mkdirs()) {
                     throw new IllegalStateException("Could not create the private update cache.");
@@ -227,7 +227,7 @@ final class ManagerUpdateChecker {
                 connection.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream");
                 connection.setRequestProperty("User-Agent", "roblox-mcp-manager-android");
                 int responseCode = connection.getResponseCode();
-                if (responseCode != 200) throw new IllegalStateException("GitHub download returned HTTP " + responseCode);
+                if (responseCode != 200) throw new IllegalStateException("GitLab download returned HTTP " + responseCode);
                 long declaredLength = connection.getContentLengthLong();
                 if (declaredLength > MAX_APK_BYTES) throw new SecurityException("Update APK exceeds the 200 MB limit.");
 
@@ -433,7 +433,7 @@ final class ManagerUpdateChecker {
             throw new SecurityException("Downloaded APK is not Roblox MCP Manager.");
         }
         if (!expectedVersion.equals(archive.versionName)) {
-            throw new SecurityException("Downloaded APK version does not match GitHub release metadata.");
+            throw new SecurityException("Downloaded APK version does not match GitLab release metadata.");
         }
         long archiveCode = Build.VERSION.SDK_INT >= 28 ? archive.getLongVersionCode() : archive.versionCode;
         long installedCode = Build.VERSION.SDK_INT >= 28 ? installed.getLongVersionCode() : installed.versionCode;

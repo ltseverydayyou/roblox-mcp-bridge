@@ -23,7 +23,7 @@ final class ConnectorLoader {
             connection.setRequestProperty("Cache-Control", "no-cache");
             connection.setRequestProperty("User-Agent", "roblox-mcp-manager-android");
             int code = connection.getResponseCode();
-            if (code != 200) throw new IOException("GitHub returned HTTP " + code + ". Try again when your connection is ready.");
+            if (code != 200) throw new IOException("GitLab returned HTTP " + code + ". Try again when your connection is ready.");
             if (connection.getContentLengthLong() > MAX_BYTES) throw new IOException("The loader source is too large.");
             try (InputStream input = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[4096];
@@ -45,7 +45,7 @@ final class ConnectorLoader {
         if (source == null || source.length() > MAX_BYTES) throw new IOException("The loader source is invalid.");
         int method = source.indexOf("export function buildLoaderSnippet(");
         int start = method < 0 ? -1 : source.indexOf("return `", method);
-        if (start < 0) throw new IOException("GitHub did not return the current loader source.");
+        if (start < 0) throw new IOException("GitLab did not return the current loader source.");
         start += "return `".length();
         int end = source.indexOf('`', start);
         if (end < 0) throw new IOException("The downloaded loader is incomplete.");

@@ -72,14 +72,14 @@ if (-not (Test-Path -LiteralPath $IconSourcePath -PathType Leaf)) { throw "Roblo
 
 function Find-RoslynCompiler {
     $candidates = @()
-    if ($env:ProgramFiles) {
-        $vsRoot = Join-Path $env:ProgramFiles "Microsoft Visual Studio"
+    foreach ($programRoot in @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ } | Select-Object -Unique) {
+        $vsRoot = Join-Path $programRoot "Microsoft Visual Studio"
         if (Test-Path -LiteralPath $vsRoot) {
             $candidates += Get-ChildItem -LiteralPath $vsRoot -Filter csc.exe -Recurse -ErrorAction SilentlyContinue |
                 Where-Object { $_.FullName -match '\\MSBuild\\Current\\Bin\\Roslyn\\csc\.exe$' } |
                 Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName
         }
-        $sdkRoot = Join-Path $env:ProgramFiles "dotnet\sdk"
+        $sdkRoot = Join-Path $programRoot "dotnet\sdk"
         if (Test-Path -LiteralPath $sdkRoot) {
             $candidates += Get-ChildItem -LiteralPath $sdkRoot -Filter csc.exe -Recurse -ErrorAction SilentlyContinue |
                 Where-Object { $_.FullName -match '\\Roslyn\\bincore\\csc\.exe$' } |

@@ -13,7 +13,7 @@ if (outputFlag < 0 || !process.argv[outputFlag + 1]) {
 
 const output = path.resolve(process.argv[outputFlag + 1]);
 const manifest = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8"));
-const revision = String(process.env.GITHUB_SHA || execFileSync(
+const revision = String(process.env.CI_COMMIT_SHA || process.env.GITHUB_SHA || execFileSync(
   "git",
   ["-C", repository, "rev-parse", "HEAD"],
   { encoding: "utf8" }

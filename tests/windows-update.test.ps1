@@ -11,7 +11,7 @@ public static class UpdateTest {
  public static string Validate(string a,string b) { return ManagerUpdate.ValidateAssetUrl(a,b); }
  public static bool Asset(string tag,bool draft,bool pre,string name) {
   var a=new System.Collections.Generic.Dictionary<string,object>{{"name",name}};
-  var r=new System.Collections.Generic.Dictionary<string,object>{{"tag_name",tag},{"draft",draft},{"prerelease",pre},{"assets",new System.Collections.ArrayList{a}}};
+  var r=new System.Collections.Generic.Dictionary<string,object>{{"tag_name",tag},{"draft",draft},{"prerelease",pre},{"assets",new System.Collections.Generic.Dictionary<string,object>{{"links",new System.Collections.ArrayList{a}}}}};
   return ManagerUpdate.SelectAsset(r)!=null;
  }
 }}
@@ -28,9 +28,9 @@ Check (-not [RobloxMcpWebManager.UpdateTest]::Asset('v2.6.0',$true,$false,'Roblo
 Check (-not [RobloxMcpWebManager.UpdateTest]::Asset('v2.6.0',$false,$true,'RobloxMcpManager-v2.6.0.exe')) 'Prerelease asset was selected'
 Check (-not [RobloxMcpWebManager.UpdateTest]::Asset('v2.6.0',$false,$false,'RobloxMcpManager-Android-v2.6.0.apk')) 'Android asset was selected for Windows'
 Check (-not [RobloxMcpWebManager.UpdateTest]::Asset('v2.6.0',$false,$false,'RobloxMcpManager-v2.5.0.exe')) 'Mismatched version asset was selected'
-$url = 'https://github.com/ltseverydayyou/roblox-mcp-bridge/releases/download/v2.6.0/RobloxMcpManager-v2.6.0.exe'
+$url = 'https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/releases/v2.6.0/downloads/RobloxMcpManager-v2.6.0.exe'
 Check ([RobloxMcpWebManager.UpdateTest]::Validate($url,'2.6.0') -eq $url) 'Release URL validation failed'
-foreach ($bad in @($url.Replace('https:','http:'),$url.Replace('github.com','github.com.evil.invalid'),$url.Replace('v2.6.0.exe','v2.5.0.exe'),($url+'?redirect=elsewhere'))) {
+foreach ($bad in @($url.Replace('https:','http:'),$url.Replace('gitlab.com','gitlab.com.evil.invalid'),$url.Replace('v2.6.0.exe','v2.5.0.exe'),($url+'?redirect=elsewhere'))) {
     $rejected = $false
     try { [RobloxMcpWebManager.UpdateTest]::Validate($bad,'2.6.0') | Out-Null } catch { $rejected = $true }
     Check $rejected 'Invalid release URL was accepted'

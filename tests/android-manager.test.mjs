@@ -33,7 +33,8 @@ const buildAndroid = read("scripts/build-android-manager.ps1");
 const runtimeReleaseBuilder = read("scripts/prepare-android-runtime-release.mjs");
 const patchAndroidRuntimeDeps = read("scripts/patch-android-runtime-deps.mjs");
 const runtimeWorkflow = read(".github/workflows/publish-android-runtime.yml");
-const androidApkWorkflow = read(".github/workflows/publish-android-apk.yml");
+const androidApkWorkflow = read(".gitlab-ci.yml") + read("scripts/gitlab-build.ps1");
+const gitlabReleases = read(`${javaRoot}/GitLabReleases.java`);
 const activityLayout = read("android-manager/app/src/main/res/layout/activity_main.xml");
 const dashboardHtml = read("src/http/assets/dashboard/index.html");
 const dashboardJs = read("src/http/assets/dashboard/dashboard.js");
@@ -176,7 +177,7 @@ test("Android MCP source updates are prompted, verified, and atomically activate
   assert.match(runtimeUpdateChecker, /NotificationManager/);
   assert.match(bridgeService, /UPDATE_CHECK_INTERVAL_MS/);
   assert.match(activityLayout, /Check MCP source update/);
-  assert.match(runtimeUpdateChecker, /releases\/tags\/runtime-latest/);
+  assert.match(runtimeUpdateChecker, /GitLabReleases\.API \+ "\/runtime-latest"/);
   assert.match(runtimeUpdateChecker, /SHA-256/);
   assert.match(runtimeUpdateChecker, /MAX_ARCHIVE_BYTES/);
   assert.match(runtimeUpdateChecker, /runtime-update\.json/);
@@ -213,8 +214,8 @@ test("Android manager detects refreshed same-version APKs by installed APK diges
   assert.match(updateChecker, /String updateKey\(\)/);
   assert.match(mainActivity, /result\.updateKey\(\)/);
   assert.match(bridgeService, /ManagerUpdateChecker\.isUpdateAvailable\(this, result\)/);
-  assert.match(gradle, /versionCode 36/);
-  assert.match(gradle, /versionName "0\.5\.8"/);
+  assert.match(gradle, /versionCode 37/);
+  assert.match(gradle, /versionName "0\.5\.9"/);
 });
 
 test("Android manager chooses the highest published APK version instead of the first release asset", () => {
@@ -232,7 +233,7 @@ test("embedded bridge and executor loader stay on Android localhost", () => {
   assert.match(mainActivity, /ConnectorLoader\.fetch\(targetPort\)/);
   assert.doesNotMatch(mainActivity.slice(mainActivity.indexOf("private void copyLoader()"), mainActivity.indexOf("private void copyPcRelayArguments()")), /while getgenv/);
   assert.match(connectorLoader, /\/script\.luau/);
-  assert.match(connectorLoader, /raw\.githubusercontent\.com/);
+  assert.match(connectorLoader, /gitlab\.com\/ltseverydayyou\/roblox-mcp-bridge\/-\/raw\/main/);
   assert.match(entrypoint, /dist\/android\.js/);
   assert.doesNotMatch(androidEntrypoint, /StdioServerTransport/);
   assert.match(androidEntrypoint, /await boot\(\)/);
@@ -348,7 +349,10 @@ test("Android manager motion is lightweight and follows the system animation set
 
 test("app updates verify signatures and support external force-reinstall recovery", () => {
   assert.match(updateChecker, /RobloxMcpManager-Android-v/);
-  assert.match(updateChecker, /releases\?per_page=20/);
+  assert.match(updateChecker, /GitLabReleases\.API \+ "\?per_page=20"/);
+  assert.match(gitlabReleases, /assets\.optJSONArray\("links"\)/);
+  assert.match(gitlabReleases, /direct_asset_url/);
+  assert.match(gitlabReleases, /validateDownloadUrl/);
   assert.match(updateChecker, /optBoolean\("prerelease"/);
   assert.match(updateChecker, /bestDebug/);
   assert.match(updateChecker, /match\.group\(1\)/);
@@ -409,15 +413,15 @@ test("Android dashboard can clear stale manager update caches", () => {
   assert.match(updateChecker, /ExternalSettings\.directory\(\), "updates"/);
 });
 
-test("GitHub Actions requires the established Android signing identity before publishing", () => {
-  assert.match(androidApkWorkflow, /workflow_dispatch/);
-  assert.match(androidApkWorkflow, /windows-latest/);
+test("GitLab CI requires the established Android signing identity before publishing", () => {
+  assert.match(androidApkWorkflow, /PUBLISH_APPS/);
+  assert.match(androidApkWorkflow, /saas-windows-medium-amd64/);
   assert.match(androidApkWorkflow, /ANDROID_SIGNING_KEYSTORE_B64/);
   assert.match(androidApkWorkflow, /debug\.keystore/);
   assert.match(androidApkWorkflow, /build-android-manager\.ps1/);
   assert.doesNotMatch(androidApkWorkflow, /-AllowSigningCertificateMismatch/);
-  assert.match(androidApkWorkflow, /gh release upload \$tag/);
-  assert.match(androidApkWorkflow, /contents: write/);
+  assert.match(androidApkWorkflow, /publish-gitlab-release\.mjs android/);
+  assert.match(androidApkWorkflow, /Refusing to generate a different signing identity/);
   assert.match(buildAndroid, /SigningKeystore/);
 });
 

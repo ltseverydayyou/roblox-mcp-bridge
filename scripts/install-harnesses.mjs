@@ -1187,8 +1187,8 @@ function isMainRepoRemote(value) {
 
 function normalizeGitRemote(value) {
   let remote = String(value || "").trim();
-  remote = remote.replace(/^git@github\.com:/i, "https://github.com/");
-  remote = remote.replace(/^ssh:\/\/git@github\.com\//i, "https://github.com/");
+  remote = remote.replace(/^git@(github\.com|gitlab\.com):/i, "https://$1/");
+  remote = remote.replace(/^ssh:\/\/git@(github\.com|gitlab\.com)\//i, "https://$1/");
   remote = remote.replace(/^http:\/\//i, "https://");
   remote = remote.replace(/\/+$/, "");
   remote = remote.replace(/\.git$/i, "");

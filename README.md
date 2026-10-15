@@ -214,7 +214,7 @@ The bridge checks its published version shortly after startup and every six hour
 
 ### Beginner Windows MCP Manager `.exe`
 
-`RobloxMcpManager.exe` is the easiest Windows setup. It is a standalone WebView2 control panel that uses the same HTML/CSS design system, theme controls, animations, cards, toasts, and compact layout as the localhost MCP dashboard. Download it from the [latest GitHub release](https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/releases), open it, then use **Setup → Install / repair** to install/repair prerequisites and the bridge.
+`RobloxMcpManager.exe` is the easiest Windows setup. It is a standalone WebView2 control panel that uses the same HTML/CSS design system, theme controls, animations, cards, toasts, and compact layout as the localhost MCP dashboard. Download it from the [latest GitLab release](https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/releases), open it, then use **Setup → Install / repair** to install/repair prerequisites and the bridge.
 
 ### Android MCP Manager `.apk`
 
@@ -263,7 +263,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\create-windows-lau
   -OutputDirectory "D:\Roblox MCP Manager"
 ```
 
-The generated `.exe` embeds a native WebView2 host plus the manager HTML, the localhost dashboard CSS, WebView2 bridge assemblies, and the project icon, then self-extracts those runtime files under `%LOCALAPPDATA%\RobloxMcpManager\Runtime\vX.Y.Z`. The UI therefore uses the same dashboard design tokens and motion system instead of a separate WinForms/PowerShell visual layer. The manager checks both `origin/main` and GitHub manager releases, verifies published SHA-256 digests before installing manager updates, preserves a `.previous-...exe` backup, and detects refreshed same-version EXE assets by digest. If an MCP source or manager update is found while the manager is not the foreground window, Windows 10/11 receives a native notification; focused sessions use the dashboard-style animated toast instead. `RobloxMcpManager.config.json` remains optional and only prefills non-secret paths/settings; runtime API keys stay memory-only. No third-party EXE-builder module is downloaded.
+The generated `.exe` embeds a native WebView2 host plus the manager HTML, the localhost dashboard CSS, WebView2 bridge assemblies, and the project icon, then self-extracts those runtime files under `%LOCALAPPDATA%\RobloxMcpManager\Runtime\vX.Y.Z`. The UI therefore uses the same dashboard design tokens and motion system instead of a separate WinForms/PowerShell visual layer. The manager checks both `origin/main` and GitLab manager releases, verifies published SHA-256 checksums before installing manager updates, preserves a `.previous-...exe` backup, and detects refreshed same-version EXE assets by digest. If an MCP source or manager update is found while the manager is not the foreground window, Windows 10/11 receives a native notification; focused sessions use the dashboard-style animated toast instead. `RobloxMcpManager.config.json` remains optional and only prefills non-secret paths/settings; runtime API keys stay memory-only. No third-party EXE-builder module is downloaded.
 
 ### Force-update recovery (Windows)
 
@@ -486,6 +486,14 @@ Have a suggestion or need help? Join the [Discord server](https://discord.gg/FJc
 ## Security
 
 > **This server allows arbitrary code execution.** Only use with AI clients you trust. Port `16384` has no authentication and binds only to localhost by default — **never expose it to the internet.** For cross-machine setups, opt in to a network bind only on a trusted LAN/VPN or use an SSH tunnel. See [Advanced](docs/advanced.md) for details.
+
+## GitLab releases
+
+GitLab CI builds and publishes the Windows EXE, Android APK, and rolling Android runtime. Run a pipeline on `main` with `PUBLISH_APPS=1` to build both managers. Ordinary `main` pipelines verify the source and publish the runtime channel. The Windows and Android builds use GitLab's Windows hosted runners; verification and publishing use Linux hosted runners.
+
+Before publishing Android, add `ANDROID_SIGNING_KEYSTORE_B64` under **Settings → CI/CD → Variables** as a masked and hidden variable containing the existing release keystore encoded as base64. Keep it private. The pipeline refuses to create a replacement signing key, verifies the APK signing identity, and removes the temporary keystore after the build. Existing installs require the original key for a compatible in-place update.
+
+Downloads live in the GitLab generic package registry and are linked from [Releases](https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/releases). Each asset includes `.sha256` and `.json` metadata with its exact SHA-256 and size. Both managers verify downloaded bytes before installation. Installed Windows managers also migrate this project's old GitHub source remote to GitLab automatically.
 
 ## License
 

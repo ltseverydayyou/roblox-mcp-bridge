@@ -29,7 +29,7 @@ import java.util.zip.ZipInputStream;
 
 final class RuntimeUpdateChecker {
     private static final String RELEASE_API =
-        "https://api.github.com/repos/ltseverydayyou/roblox-mcp-bridge/releases/tags/runtime-latest";
+        GitLabReleases.API + "/runtime-latest";
     private static final Pattern ASSET_NAME = Pattern.compile(
         "(?i)^RobloxMcpRuntime-v([0-9]+(?:\\.[0-9]+){1,3})-([0-9a-f]{7,40})\\.zip$"
     );
@@ -84,26 +84,28 @@ final class RuntimeUpdateChecker {
                 connection = (HttpURLConnection) new URL(RELEASE_API).openConnection();
                 connection.setConnectTimeout(10_000);
                 connection.setReadTimeout(10_000);
-                connection.setRequestProperty("Accept", "application/vnd.github+json");
+                connection.setRequestProperty("Accept", "application/json");
                 connection.setRequestProperty("User-Agent", "roblox-mcp-manager-android");
                 int responseCode = connection.getResponseCode();
                 if (responseCode != 200) {
-                    throw new IllegalStateException("GitHub returned HTTP " + responseCode + " for the MCP runtime channel.");
+                    throw new IllegalStateException("GitLab returned HTTP " + responseCode + " for the MCP runtime channel.");
                 }
 
                 JSONObject release = new JSONObject(readUtf8(connection.getInputStream(), 4L * 1024L * 1024L));
-                JSONArray assets = release.optJSONArray("assets");
+                JSONArray assets = GitLabReleases.assets(release);
                 if (assets == null) throw new IllegalStateException("The MCP runtime release has no assets.");
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject asset = assets.getJSONObject(i);
                     Matcher match = ASSET_NAME.matcher(asset.optString("name", ""));
                     if (!match.matches()) continue;
+                    String downloadUrl = GitLabReleases.assetUrl(release, asset);
+                    JSONObject metadata = GitLabReleases.metadata(downloadUrl);
                     Result result = new Result(
                         match.group(1),
                         match.group(2),
-                        asset.getString("browser_download_url"),
-                        asset.optString("digest", ""),
-                        asset.optLong("size", -1)
+                        downloadUrl,
+                        metadata.getString("digest"),
+                        metadata.getLong("size")
                     );
                     callback.complete(result, null);
                     return;
@@ -176,9 +178,7 @@ final class RuntimeUpdateChecker {
                     throw new SecurityException("The MCP runtime release has no usable SHA-256 digest.");
                 }
                 URL url = new URL(result.downloadUrl);
-                if (!"https".equalsIgnoreCase(url.getProtocol()) || !"github.com".equalsIgnoreCase(url.getHost())) {
-                    throw new SecurityException("The MCP runtime download must start from GitHub over HTTPS.");
-                }
+                GitLabReleases.validateDownloadUrl(result.downloadUrl);
                 if (result.size <= 0 || result.size > MAX_ARCHIVE_BYTES) {
                     throw new SecurityException("The published MCP runtime bundle has an invalid size.");
                 }
@@ -231,7 +231,7 @@ final class RuntimeUpdateChecker {
             connection.setRequestProperty("Accept", "application/zip, application/octet-stream");
             connection.setRequestProperty("User-Agent", "roblox-mcp-manager-android");
             if (connection.getResponseCode() != 200) {
-                throw new IllegalStateException("GitHub runtime download returned HTTP " + connection.getResponseCode());
+                throw new IllegalStateException("GitLab runtime download returned HTTP " + connection.getResponseCode());
             }
             long declaredLength = connection.getContentLengthLong();
             if (declaredLength > MAX_ARCHIVE_BYTES || (declaredLength > 0 && declaredLength != expectedSize)) {

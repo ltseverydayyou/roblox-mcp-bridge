@@ -488,7 +488,7 @@ namespace RobloxMcpWebManager
             var client = new UpdateClient { TimeoutMs = timeout };
             client.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
             client.Headers[HttpRequestHeader.UserAgent] = "RobloxMcpManager/" + GetInstalledVersion();
-            client.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
+            client.Headers[HttpRequestHeader.Accept] = "application/json";
             client.Headers[HttpRequestHeader.CacheControl] = "no-cache, no-store, max-age=0";
             client.Headers[HttpRequestHeader.Pragma] = "no-cache";
             return client;
@@ -561,7 +561,7 @@ namespace RobloxMcpWebManager
             {
                 using (var client = ReleaseClient())
                 {
-                    string url = "https://api.github.com/repos/ltseverydayyou/roblox-mcp-bridge/releases?per_page=30&manager_check=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    string url = "https://gitlab.com/api/v4/projects/87649006/releases?per_page=30&manager_check=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     var releases = new JavaScriptSerializer().Deserialize<Dictionary<string, object>[]>(client.DownloadString(url));
                     ManagerRelease best = null;
                     foreach (var release in releases)
@@ -570,7 +570,7 @@ namespace RobloxMcpWebManager
                         if (asset == null) continue;
                         string version = ManagerUpdate.NormalizeVersion(Convert.ToString(release["tag_name"]));
                         if (best != null && ManagerUpdate.CompareVersions(version, best.Version) <= 0) continue;
-                        string assetUrl = ManagerUpdate.ValidateAssetUrl(Convert.ToString(asset["browser_download_url"]), version);
+                        string assetUrl = ManagerUpdate.ValidateAssetUrl(Convert.ToString(asset["direct_asset_url"]), version);
                         string digest = asset.ContainsKey("digest") ? Convert.ToString(asset["digest"]) : "";
                         string hash = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest.Substring(7).Trim().ToLowerInvariant() : "";
                         if (!IsSha256(hash)) hash = DownloadManagerSha256(assetUrl + ".sha256");
@@ -587,28 +587,12 @@ namespace RobloxMcpWebManager
         {
             using (var client = ReleaseClient())
             {
-                var feed = new System.Xml.XmlDocument { XmlResolver = null };
-                feed.LoadXml(client.DownloadString("https://github.com/ltseverydayyou/roblox-mcp-bridge/releases.atom?manager_check=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
-                var ns = new System.Xml.XmlNamespaceManager(feed.NameTable);
-                ns.AddNamespace("a", "http://www.w3.org/2005/Atom");
-                ManagerRelease best = null;
-                int checkedCount = 0;
-                foreach (System.Xml.XmlNode entry in feed.SelectNodes("/a:feed/a:entry/a:link[@rel='alternate']", ns))
-                {
-                    if (++checkedCount > 20) break;
-                    string link = entry.Attributes["href"].Value;
-                    int marker = link.LastIndexOf("/releases/tag/", StringComparison.Ordinal);
-                    if (marker < 0) continue;
-                    string version;
-                    try { version = ManagerUpdate.NormalizeVersion(Uri.UnescapeDataString(link.Substring(marker + 14))); } catch { continue; }
-                    if (version.IndexOf('-') >= 0 || best != null && ManagerUpdate.CompareVersions(version, best.Version) <= 0) continue;
-                    string expectedName = "RobloxMcpManager-v" + version + ".exe";
-                    string url = ManagerUpdate.ValidateAssetUrl("https://github.com/ltseverydayyou/roblox-mcp-bridge/releases/download/v" + version + "/" + expectedName, version);
-                    try { best = new ManagerRelease(version, url, DownloadManagerSha256(url + ".sha256"), 0); }
-                    catch (WebException error) { var response = error.Response as HttpWebResponse; if (response == null || response.StatusCode != HttpStatusCode.NotFound) throw; }
-                }
-                if (best == null) throw new InvalidOperationException("No release with a verified Windows manager asset was found.");
-                return best;
+                var release = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(client.DownloadString("https://gitlab.com/api/v4/projects/87649006/releases/permalink/latest"));
+                var asset = ManagerUpdate.SelectAsset(release);
+                if (asset == null) throw new InvalidOperationException("No release with a verified Windows manager asset was found.");
+                string version = ManagerUpdate.NormalizeVersion(Convert.ToString(release["tag_name"]));
+                string url = ManagerUpdate.ValidateAssetUrl(Convert.ToString(asset["direct_asset_url"]), version);
+                return new ManagerRelease(version, url, DownloadManagerSha256(url + ".sha256"), 0);
             }
         }
 
@@ -755,11 +739,27 @@ namespace RobloxMcpWebManager
             catch { return ""; }
         }
 
+        private void MigrateSourceRemote(string repo)
+        {
+            var remote = Run("git.exe", "remote get-url origin", repo, 5000);
+            string url = remote.Out.Trim().TrimEnd('/');
+            if (url.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) url = url.Substring(0, url.Length - 4);
+            if (String.Equals(url, "https://github.com/ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(url, "git@github.com:ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(url, "ssh://git@github.com/ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase))
+            {
+                var result = Run("git.exe", "remote set-url origin https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git", repo, 5000);
+                if (result.Code != 0) throw new InvalidOperationException("Could not migrate the MCP source remote to GitLab: " + CleanError(result));
+            }
+        }
+
         private async Task CheckSourceAsync(bool notify)
         {
             string repo = GetConfig("repository");
             SendSource("Checking origin/main...", "Contacting GitLab and comparing revisions", "busy", "CHECKING", 0.08, true, "Checking...", "checkSource");
             await Task.Run(() => {
+                try { MigrateSourceRemote(repo); }
+                catch (Exception error) { SendSource("Could not update the source remote.", error.Message, "bad", "CHECK FAILED", 0, false, "Retry", "checkSource"); return; }
                 var fetch = Run("git.exe", "fetch --quiet origin main", repo, 30000);
                 if (fetch.Code != 0)
                 {
@@ -802,7 +802,9 @@ namespace RobloxMcpWebManager
             string repo = GetConfig("repository");
             SendSource("Updating MCP source...", "Downloading source from origin/main", "busy", "UPDATING", .18, true, "Updating...", "updateSource");
             await Task.Run(() => {
-                var pull = Run("git.exe", "pull --ff-only", repo, 60000);
+                try { MigrateSourceRemote(repo); }
+                catch (Exception error) { SendSource("Could not update the source remote.", error.Message, "bad", "UPDATE FAILED", 0, false, "Retry", "checkSource"); return; }
+                var pull = Run("git.exe", "pull --ff-only origin main", repo, 60000);
                 if (pull.Code != 0) { SendSource("MCP update failed.", CleanError(pull), "bad", "UPDATE FAILED", 0, false, "Retry", "checkSource"); Toast("MCP source update failed", "error", "error"); return; }
                 SendSource("Updating MCP source...", "Source downloaded; rebuilding bridge", "busy", "BUILDING", .62, true, "Building...", "updateSource");
                 string updater = Path.Combine(repo, "scripts", "install-harnesses.mjs");

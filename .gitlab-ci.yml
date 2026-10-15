@@ -1,0 +1,84 @@
+stages: [verify, build, publish]
+
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG'
+
+variables:
+  PUBLISH_APPS: "0"
+
+verify:
+  stage: verify
+  image: node:24-bookworm
+  tags: [saas-linux-small-amd64]
+  script:
+    - npm ci --ignore-scripts --no-audit --no-fund
+    - npm test
+  artifacts:
+    paths: [dist/]
+    expire_in: 7 days
+
+.app-build:
+  stage: build
+  tags: [saas-windows-medium-amd64]
+  needs: [verify]
+  timeout: 1h
+  rules:
+    - if: '$PUBLISH_APPS == "1" || $CI_COMMIT_TAG'
+  artifacts:
+    paths: [release/]
+    expire_in: 7 days
+
+build-windows:
+  extends: .app-build
+  script:
+    - powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/gitlab-build.ps1 -Target windows
+
+build-android:
+  extends: .app-build
+  script:
+    - powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/gitlab-build.ps1 -Target android
+
+build-runtime:
+  stage: build
+  image: node:24-bookworm
+  tags: [saas-linux-small-amd64]
+  needs: [verify]
+  script:
+    - apt-get update -qq && apt-get install -y -qq zip
+    - bash scripts/gitlab-runtime-smoke.sh
+    - mkdir -p release
+    - node scripts/prepare-android-runtime-release.mjs --output runtime-bundle > runtime-metadata.json
+    - asset_name=$(node -p "JSON.parse(require('fs').readFileSync('runtime-metadata.json','utf8')).assetName")
+    - cd runtime-bundle && zip -q -r "../release/$asset_name" .
+  artifacts:
+    paths: [release/]
+    expire_in: 7 days
+
+.publish:
+  stage: publish
+  image: node:24-bookworm
+  tags: [saas-linux-small-amd64]
+  resource_group: bridge-releases
+
+publish-windows:
+  extends: .publish
+  needs: [build-windows]
+  rules:
+    - if: '$PUBLISH_APPS == "1" || $CI_COMMIT_TAG'
+  script:
+    - node scripts/publish-gitlab-release.mjs windows release/*.exe
+
+publish-android:
+  extends: .publish
+  needs: [build-android]
+  rules:
+    - if: '$PUBLISH_APPS == "1" || $CI_COMMIT_TAG'
+  script:
+    - node scripts/publish-gitlab-release.mjs android release/*.apk
+
+publish-runtime:
+  extends: .publish
+  needs: [build-runtime]
+  script:
+    - node scripts/publish-gitlab-release.mjs runtime release/*.zip

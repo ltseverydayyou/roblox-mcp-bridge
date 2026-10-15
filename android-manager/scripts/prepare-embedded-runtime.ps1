@@ -3,7 +3,8 @@ $ErrorActionPreference = "Stop"
 $managerRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent $managerRoot
 $bridgeVersion = [string](Get-Content -LiteralPath (Join-Path $repoRoot "package.json") -Raw | ConvertFrom-Json).version
-$revision = [string]$env:GITHUB_SHA
+$revision = [string]$env:CI_COMMIT_SHA
+if ([string]::IsNullOrWhiteSpace($revision)) { $revision = [string]$env:GITHUB_SHA }
 if ([string]::IsNullOrWhiteSpace($revision)) {
     $revision = [string](& git -C $repoRoot rev-parse HEAD 2>$null)
 }

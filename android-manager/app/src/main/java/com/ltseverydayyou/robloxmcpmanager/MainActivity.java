@@ -1171,7 +1171,7 @@ public final class MainActivity extends Activity {
     }
 
     private void checkManagerUpdate(boolean userInitiated) {
-        if (userInitiated) appendOutput("\nChecking GitHub for an Android manager update...");
+        if (userInitiated) appendOutput("\nChecking GitLab for an Android manager update...");
         ManagerUpdateChecker.check((result, error) -> runOnUiThread(() -> {
             if (error != null) {
                 if (userInitiated) showMessage("Manager update", error.getMessage());
@@ -1199,7 +1199,7 @@ public final class MainActivity extends Activity {
     private void showManagerUpdatePrompt(ManagerUpdateChecker.Result result) {
         String verification = result.digest.isEmpty()
             ? ""
-            : "\n\nThe APK will be checked against GitHub's SHA-256 digest, package metadata, and signing certificate. If only the signing certificate differs, the manager can stage a Force update reinstall in shared storage.";
+            : "\n\nThe APK will be checked against GitLab's SHA-256 digest, package metadata, and signing certificate. If only the signing certificate differs, the manager can stage a Force update reinstall in shared storage.";
         new AlertDialog.Builder(this)
             .setTitle("Android manager update available")
             .setMessage("Installed: v" + BuildConfig.VERSION_NAME + "\nAvailable: v" + result.version
@@ -1223,7 +1223,7 @@ public final class MainActivity extends Activity {
         runtimeSourceStatus.setText("MCP SOURCE: CHECKING FOR UPDATES…");
         runtimeSourceStatus.setTextColor(getColor(R.color.warning));
         setStatusBusy(runtimeSourceStatus, true);
-        if (userInitiated) appendOutput("\nChecking GitHub for an MCP source update...");
+        if (userInitiated) appendOutput("\nChecking GitLab for an MCP source update...");
         RuntimeUpdateChecker.check((result, error) -> runOnUiThread(() -> {
             runtimeUpdateCheckRunning = false;
             setStatusBusy(runtimeSourceStatus, false);
@@ -1253,7 +1253,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showRuntimeUpdatePrompt(RuntimeUpdateChecker.Result result, String current) {
-        String verification = result.digest.isEmpty() ? "" : "\n\nThe download will be checked against GitHub's SHA-256 digest before activation.";
+        String verification = result.digest.isEmpty() ? "" : "\n\nThe download will be checked against GitLab's SHA-256 digest before activation.";
         new AlertDialog.Builder(this)
             .setTitle("MCP source update available")
             .setMessage("Installed: " + current + "\nAvailable: " + result.updateId
