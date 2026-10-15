@@ -35,7 +35,7 @@ Run these commands only after `git --version` succeeds:
 
 ```powershell
 Set-Location $env:USERPROFILE
-git clone https://github.com/ltseverydayyou/roblox-mcp-bridge.git
+git clone https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git
 Set-Location .\roblox-mcp-bridge
 ```
 

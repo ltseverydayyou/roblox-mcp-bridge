@@ -758,7 +758,7 @@ namespace RobloxMcpWebManager
         private async Task CheckSourceAsync(bool notify)
         {
             string repo = GetConfig("repository");
-            SendSource("Checking origin/main...", "Contacting GitHub and comparing revisions", "busy", "CHECKING", 0.08, true, "Checking...", "checkSource");
+            SendSource("Checking origin/main...", "Contacting GitLab and comparing revisions", "busy", "CHECKING", 0.08, true, "Checking...", "checkSource");
             await Task.Run(() => {
                 var fetch = Run("git.exe", "fetch --quiet origin main", repo, 30000);
                 if (fetch.Code != 0)
@@ -1167,7 +1167,7 @@ namespace RobloxMcpWebManager
                         if (Directory.Exists(repo) && Directory.GetFileSystemEntries(repo).Length > 0) throw new InvalidOperationException("The selected repository folder is not empty and is not a Roblox MCP checkout.");
                         if (Directory.Exists(repo)) Directory.Delete(repo, true);
                         Toast("Cloning the Roblox MCP repository...", "info", "info");
-                        var clone = Run("git.exe", "clone https://github.com/ltseverydayyou/roblox-mcp-bridge.git " + Quote(repo), parent, 180000);
+                        var clone = Run("git.exe", "clone https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git " + Quote(repo), parent, 180000);
                         if (clone.Code != 0) { Toast("Repository clone failed: " + CleanError(clone), "error", "error"); return; }
                     }
                     string installer = Path.Combine(repo, "scripts", "install-harnesses.mjs");

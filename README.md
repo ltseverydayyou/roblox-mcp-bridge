@@ -82,7 +82,7 @@ For the lazy path, paste this entire block into **PowerShell**. It installs Git 
 ```powershell
 & {
     $ErrorActionPreference = "Stop"
-    $BridgeRepositoryUrl = "https://github.com/ltseverydayyou/roblox-mcp-bridge.git"
+    $BridgeRepositoryUrl = "https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git"
     $BridgeInstallDirectory = Join-Path $env:USERPROFILE "roblox-mcp-bridge"
 
     function Update-CurrentProcessPath {
@@ -156,7 +156,7 @@ If `winget` is unavailable, download Git from [git-scm.com/download/win](https:/
 
 ```powershell
 Set-Location $env:USERPROFILE
-git clone https://github.com/ltseverydayyou/roblox-mcp-bridge.git
+git clone https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git
 Set-Location .\roblox-mcp-bridge
 ```
 
@@ -272,7 +272,7 @@ If the automatic notice does not appear or `npm run update` does not fetch the r
 ```powershell
 & {
     $ErrorActionPreference = "Stop"
-    $BridgeRepositoryUrl = "https://github.com/ltseverydayyou/roblox-mcp-bridge.git"
+    $BridgeRepositoryUrl = "https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git"
     $BridgeCandidates = @(
         (Get-Location).Path,
         (Join-Path $env:USERPROFILE "roblox-mcp-bridge"),
