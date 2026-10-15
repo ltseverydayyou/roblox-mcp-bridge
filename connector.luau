@@ -21,7 +21,7 @@ if not game:IsLoaded() then
 end
 
 --// Services \\--
-local SR = loadstring(game:HttpGet("https://gitlab.com/ltseverydayyou/ltseverydayyou.github.io/-/raw/main/ServiceResolver.luau"))()
+local SR = loadstring(game:HttpGet("https://gitlab.com/ltseverydayyou/ltseverydayyou.gitlab.io/-/raw/main/ServiceResolver.luau"))()
 
 local RobloxReplicatedStorage: RobloxReplicatedStorage = SR.cs("RobloxReplicatedStorage", cloneref)
 local VirtualInputManager: VirtualInputManager = SR.cs("VirtualInputManager", cloneref)
