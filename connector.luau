@@ -881,16 +881,18 @@ function BaseBridge:OpenWebSocket()
     self.LastRecv = os.clock()
     self.LastBeat = 0
     local bound, err = pcall(function()
-        table.insert(self.Links, socket.OnMessage:Connect(function(message)
+        local msgLink = socket.OnMessage:Connect(function(message)
             local parsed, data = pcall(HttpService.JSONDecode, HttpService, message)
             if parsed then self:Receive(data, epoch) end
-        end))
-        table.insert(self.Links, socket.OnClose:Connect(function()
+        end)
+        if msgLink then table.insert(self.Links, msgLink) end
+        local endLink = socket.OnClose:Connect(function()
             if self.Epoch == epoch then
                 self.LastFail = "WebSocket connection closed"
                 self.Connected = false
             end
-        end))
+        end)
+        if endLink then table.insert(self.Links, endLink) end
         local sent, fail = TimedCall(function() socket:Send(HttpService:JSONEncode(self:Registration())) end, 5)
         if not sent then error(fail) end
     end)
