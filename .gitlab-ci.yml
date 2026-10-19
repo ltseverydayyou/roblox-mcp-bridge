@@ -6,11 +6,25 @@ workflow:
 
 variables:
   PUBLISH_APPS: "0"
+  PUBLISH_RUNTIME: "0"
 
 verify:
   stage: verify
   image: node:24-bookworm
   tags: [saas-linux-small-amd64]
+  rules:
+    - if: '$PUBLISH_APPS == "1" || $PUBLISH_RUNTIME == "1" || $CI_COMMIT_TAG'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes:
+        - src/**/*
+        - scripts/**/*
+        - android-manager/**/*
+        - connector.luau
+        - agent-runtime.luau
+        - package.json
+        - package-lock.json
+        - tsconfig.json
+        - .gitlab-ci.yml
   script:
     - npm ci --ignore-scripts --no-audit --no-fund
     - npm test
@@ -44,6 +58,18 @@ build-runtime:
   image: node:24-bookworm
   tags: [saas-linux-small-amd64]
   needs: [verify]
+  rules:
+    - if: '$PUBLISH_RUNTIME == "1" || $CI_COMMIT_TAG'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes:
+        - src/**/*
+        - scripts/**/*
+        - android-manager/runtime/**/*
+        - connector.luau
+        - agent-runtime.luau
+        - package.json
+        - package-lock.json
+        - tsconfig.json
   script:
     - apt-get update -qq && apt-get install -y -qq zip
     - bash scripts/gitlab-runtime-smoke.sh
@@ -80,5 +106,17 @@ publish-android:
 publish-runtime:
   extends: .publish
   needs: [build-runtime]
+  rules:
+    - if: '$PUBLISH_RUNTIME == "1" || $CI_COMMIT_TAG'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes:
+        - src/**/*
+        - scripts/**/*
+        - android-manager/runtime/**/*
+        - connector.luau
+        - agent-runtime.luau
+        - package.json
+        - package-lock.json
+        - tsconfig.json
   script:
     - node scripts/publish-gitlab-release.mjs runtime release/*.zip
