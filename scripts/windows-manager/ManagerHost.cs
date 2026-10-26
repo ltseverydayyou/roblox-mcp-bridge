@@ -23,7 +23,7 @@ namespace RobloxMcpWebManager
         public string Error = "";
     }
 
-    internal sealed class ManagerForm : Form
+    internal sealed partial class ManagerForm : Form
     {
         private readonly WebView2 web = new WebView2();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -108,7 +108,8 @@ namespace RobloxMcpWebManager
         {
             appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
             htmlPath = Path.Combine(appDir, "manager.html");
-            configDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RobloxMcpManager");
+            string dataDir = Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_DATA_DIR");
+            configDir = String.IsNullOrWhiteSpace(dataDir) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RobloxMcpManager") : Path.GetFullPath(dataDir);
             configPath = Path.Combine(configDir, "web-manager-config.json");
             LoadConfig();
             string packagedManager = Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_EXE");
@@ -131,6 +132,7 @@ namespace RobloxMcpWebManager
             Shown += async (_, __) => await InitWebView();
             FormClosing += (_, __) => {
                 closing = true;
+                try { if (bridgeCancel != null) bridgeCancel.Cancel(); } catch { }
                 try { if (sourceUpdateTimer != null) { sourceUpdateTimer.Stop(); sourceUpdateTimer.Dispose(); } } catch { }
                 try { if (managerUpdateTimer != null) { managerUpdateTimer.Stop(); managerUpdateTimer.Dispose(); } } catch { }
                 TryStopTunnel();
@@ -164,7 +166,7 @@ namespace RobloxMcpWebManager
 
         private void LoadConfig()
         {
-            string repo = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "roblox-mcp-bridge");
+            string repo = FindBridgeRepository();
             config["repository"] = repo;
             config["address"] = "localhost:16384";
             config["tunnelClient"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenAI", "TunnelClient", "tunnel-client.exe");
@@ -458,13 +460,13 @@ namespace RobloxMcpWebManager
                 string branch = Run("git.exe", "branch --show-current", repo, 5000).Out.Trim();
                 string commit = Run("git.exe", "rev-parse --short=8 HEAD", repo, 5000).Out.Trim();
                 bool buildReady = File.Exists(Path.Combine(repo, "dist", "index.js"));
-                bool bridgeRunning = IsPortOpen(GetPort(), 180);
+                bool bridgeRunning = IsBridgeHealthy(GetPort(), 300);
                 Send(new Dictionary<string, object> {
                     ["type"]="status", ["version"]=version, ["mcpVersion"]=version, ["managerVersion"]="v" + GetInstalledVersion(),
                     ["git"]=git, ["node"]=node, ["branch"]=branch, ["commit"]=commit,
-                    ["buildReady"]=buildReady, ["bridgeRunning"]=bridgeRunning, ["address"]=GetConfig("address")
+                    ["buildReady"]=buildReady, ["bridgeRunning"]=bridgeRunning, ["bridgeState"]=bridgeState, ["address"]=GetConfig("address")
                 });
-                Send(new Dictionary<string, object> { ["type"]="bridge", ["running"]=bridgeRunning });
+                Send(new Dictionary<string, object> { ["type"]="bridge", ["running"]=bridgeRunning, ["state"]=(bridgeState == "starting" || bridgeState == "stopping") ? bridgeState : (bridgeRunning ? "running" : "stopped") });
                 Send(new Dictionary<string, object> { ["type"]="tunnel", ["running"]=IsConfiguredTunnelRunning() });
             });
         }
@@ -828,48 +830,6 @@ namespace RobloxMcpWebManager
             Send(d);
         }
 
-        private async Task StartBridgeAsync()
-        {
-            if (IsPortOpen(GetPort(), 180)) { Toast("Bridge is already running", "success", "ok"); SendStatus(); return; }
-            string repo = GetConfig("repository");
-            string entry = Path.Combine(repo, "dist", "index.js");
-            if (!File.Exists(entry)) { Toast("Bridge build is missing. Run Install / repair first.", "error", "error"); return; }
-            await Task.Run(() => {
-                try
-                {
-                    var psi = new ProcessStartInfo("node.exe", Quote(entry)) { WorkingDirectory=repo, UseShellExecute=false, CreateNoWindow=true };
-                    psi.EnvironmentVariables["ROBLOX_MCP_HOST"] = GetConfig("address").StartsWith("localhost", StringComparison.OrdinalIgnoreCase) ? "127.0.0.1" : "0.0.0.0";
-                    psi.EnvironmentVariables["ROBLOX_MCP_PORT"] = GetPort().ToString();
-                    bridgeProcess = Process.Start(psi);
-                    AttachBridgeToKillOnCloseJob(bridgeProcess);
-                    Thread.Sleep(1000);
-                    bool running = IsPortOpen(GetPort(), 300);
-                    Send(new Dictionary<string, object> { ["type"]="bridge", ["running"]=running });
-                    Toast(running ? "Bridge started" : "Bridge process started but the dashboard did not respond", running ? "success" : "error", running ? "ok" : "error");
-                }
-                catch (Exception ex) { Toast(ex.Message, "error", "error"); }
-            });
-        }
-
-        private async Task ReloadBridgeAsync()
-        {
-            await StopBridgeAsync(true);
-            await StartBridgeAsync();
-        }
-
-        private async Task StopBridgeAsync(bool quiet)
-        {
-            await Task.Run(() => {
-                try
-                {
-                    StopBridgeProcessTree();
-                    Send(new Dictionary<string, object> { ["type"]="bridge", ["running"]=false });
-                    if (!quiet) Toast("Bridge stopped", "success", "ok");
-                }
-                catch (Exception ex) { if (!quiet) Toast(ex.Message, "error", "error"); }
-            });
-        }
-
         private void AttachBridgeToKillOnCloseJob(Process process)
         {
             if (process == null) return;
@@ -928,6 +888,7 @@ namespace RobloxMcpWebManager
                 if (bridgeProcess != null)
                 {
                     if (!bridgeProcess.HasExited) bridgeProcess.WaitForExit(3000);
+                    DetachBridgeProcess(bridgeProcess);
                     bridgeProcess.Dispose();
                 }
             }

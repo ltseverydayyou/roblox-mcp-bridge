@@ -49,7 +49,11 @@ if ($LASTEXITCODE -ne 0) { throw "Embedded runtime preparation failed with exit 
 
 Push-Location $project
 try {
-    & $gradle clean lintDebug packageManagerDebug
+    foreach ($cache in @("app\.cxx", "app\.externalNativeBuild", "app\build\intermediates\cxx")) {
+        $path = Join-Path $project $cache
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    }
+    & $gradle --no-daemon --max-workers=2 clean lintDebug packageManagerDebug
     if ($LASTEXITCODE -ne 0) { throw "Android manager build failed with exit code $LASTEXITCODE." }
 }
 finally {

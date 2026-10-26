@@ -59,11 +59,12 @@ $managerRoot = Join-Path $PSScriptRoot "windows-manager"
 $hostSource = Join-Path $managerRoot "ManagerHost.cs"
 $managerHtml = Join-Path $managerRoot "manager.html"
 $updateSource = Join-Path $managerRoot "ManagerUpdate.cs"
+$bridgeSource = Join-Path $managerRoot "BridgeControl.cs"
 $updateScript = Join-Path $managerRoot "manager-update.ps1"
 $loaderExport = Join-Path $repoRoot "scripts\export-loader.mjs"
 $dashboardCss = Join-Path $repoRoot "src\http\assets\dashboard\dashboard.css"
 $iconBuilder = Join-Path $PSScriptRoot "get-mcp-icon.ps1"
-foreach ($required in @($hostSource, $managerHtml, $dashboardCss, $iconBuilder, $updateSource, $updateScript, $loaderExport)) {
+foreach ($required in @($hostSource, $managerHtml, $dashboardCss, $iconBuilder, $updateSource, $bridgeSource, $updateScript, $loaderExport)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Required manager source was not found: $required" }
 }
 
@@ -137,7 +138,7 @@ try {
     $hostArgs = @(
         "/nologo", "/target:winexe", "/optimize+", "/win32icon:`"$iconIco`"", "/out:`"$hostExe`"",
         "/reference:System.dll", "/reference:System.Core.dll", "/reference:System.Drawing.dll", "/reference:System.Security.dll", "/reference:System.Windows.Forms.dll", "/reference:System.Web.Extensions.dll", "/reference:System.Xml.dll",
-        "/reference:`"$coreDll`"", "/reference:`"$formsDll`"", "`"$hostSource`"", "`"$updateSource`"", "`"$versionSource`""
+        "/reference:`"$coreDll`"", "/reference:`"$formsDll`"", "`"$hostSource`"", "`"$bridgeSource`"", "`"$updateSource`"", "`"$versionSource`""
     )
     & $csc $hostArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $hostExe -PathType Leaf)) { throw "The WebView manager host failed to compile." }
