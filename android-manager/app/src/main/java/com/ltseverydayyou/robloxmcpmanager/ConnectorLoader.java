@@ -8,7 +8,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 final class ConnectorLoader {
-    private static final String SOURCE_URL = "https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/raw/main/src/shared/connector-snippet.mjs";
+    private static final String SOURCE_URL = "https://ltseverydayyou.gitlab.io/roblox-mcp-bridge/src/shared/connector-snippet.mjs";
     private static final int MAX_BYTES = 64 * 1024;
 
     private ConnectorLoader() {}
