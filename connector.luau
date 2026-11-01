@@ -632,7 +632,7 @@ local function GetRegistrationInfo()
         robloxVersion = GetRobloxVersion(),
         platform = GetPlatformName(),
         sessionId = GetStableClientSessionId(),
-        connectorVersion = "2.6.0",
+        connectorVersion = "2.6.2",
         protocolVersion = 2,
         ready = false,
     }
@@ -1913,7 +1913,7 @@ Owner.Bridge = Bridge
         local tools = {}
         for name in Bridge.Callbacks do table.insert(tools, name) end
         table.sort(tools)
-        return { ready = Bridge.Ready == true, transport = Bridge.Transport, webSocketDisabled = getgenv().DisableWebSocket == true, webSocketAvailable = WebSocketConnect ~= nil, fallbackReason = Bridge.Fallback, connectorVersion = "2.6.0", protocolVersion = 2, sessionId = GetStableClientSessionId(), placeId = game.PlaceId, jobId = game.JobId, characterReady = Players.LocalPlayer and Players.LocalPlayer.Character ~= nil, supportedTools = tools }
+        return { ready = Bridge.Ready == true, transport = Bridge.Transport, webSocketDisabled = getgenv().DisableWebSocket == true, webSocketAvailable = WebSocketConnect ~= nil, fallbackReason = Bridge.Fallback, connectorVersion = "2.6.2", protocolVersion = 2, sessionId = GetStableClientSessionId(), placeId = game.PlaceId, jobId = game.JobId, characterReady = Players.LocalPlayer and Players.LocalPlayer.Character ~= nil, supportedTools = tools }
     end)
 
     Bridge:BindToTypeRaw("get-console-output", function(data)
@@ -2839,7 +2839,7 @@ Owner.Bridge = Bridge
         return {
             executor = executorName,
             version = executorVersion,
-            connectorVersion = "2.6.0",
+            connectorVersion = "2.6.2",
             protocolVersion = 2,
             capabilities = caps,
             resolvedApis = resolved,
