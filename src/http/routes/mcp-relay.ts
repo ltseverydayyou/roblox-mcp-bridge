@@ -1,4 +1,6 @@
 import type { WebSocket } from "ws";
+import { withRequestContext } from "../../bridge/request-context.js";
+import { isRiskModeEnabled, riskModeSummary } from "../../bridge/risk-mode.js";
 import {
   relayClients,
   relayRequestOrigin,
@@ -34,13 +36,19 @@ export function WS(ws: WebSocket): void {
         return;
       }
 
+      if (message.type === "get-risk-mode" && message.id) {
+        ws.send(JSON.stringify({ id: message.id, data: { riskModeEnabled: isRiskModeEnabled() } }));
+        return;
+      }
+
       // Relay-level request handled directly by the primary.
       if (message.type === "list-clients" && message.id) {
+        const enabled = isRiskModeEnabled();
         ws.send(
           JSON.stringify({
             id: message.id,
-            output: formatActiveClientListForTool(),
-            data: { clients: getActiveClients().map(({ ws, pendingHttpCommands, pendingPollResolve, ...client }) => client) },
+            output: riskModeSummary(enabled) + "\n" + formatActiveClientListForTool(),
+            data: { riskModeEnabled: enabled, clients: getActiveClients().map(({ ws, pendingHttpCommands, pendingPollResolve, ...client }) => client) },
           })
         );
         return;
@@ -88,7 +96,12 @@ export function WS(ws: WebSocket): void {
 
       const target = resolveTargetClient(targetClientId);
       if (target) {
-        try { SendArbitraryDataToClient(String(message.type), message, message.id, target.clientId); }
+        try {
+          const agentId = typeof message.agentId === "string" ? message.agentId : "default";
+          withRequestContext({ agentId, useSavedRisk: true }, () =>
+            SendArbitraryDataToClient(String(message.type), message, message.id, target.clientId)
+          );
+        }
         catch (error) {
           if (message.id) relayRequestOrigin.delete(message.id);
           ws.send(JSON.stringify({ id: message.id, error: String(error), code: error instanceof BridgeError ? error.code : "SEND_FAILED" }));

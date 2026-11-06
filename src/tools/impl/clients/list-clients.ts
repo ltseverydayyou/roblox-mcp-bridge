@@ -8,6 +8,7 @@ import {
   GetResponseOfIdFromClient,
 } from "../../../bridge/handlers/shared/communication.js";
 import { getActiveClients, formatActiveClientListForTool } from "../../../bridge/handlers/shared/registry.js";
+import { isRiskModeEnabled, riskModeSummary } from "../../../bridge/risk-mode.js";
 import { toolTextResponse } from "../../factory.js";
 import { NO_CLIENT_ERROR } from "../../errors.js";
 
@@ -17,7 +18,7 @@ export default function register(server: McpServer): void {
     {
       title: "List connected Roblox clients",
       description:
-        "List connected Roblox game clients with clientId and session metadata. Use before set-active-client when multiple clients are connected or the target client is unknown.",
+        "List connected Roblox clients with clientId, session metadata and the owner's current risk mode. Use before set-active-client when multiple clients are connected or the target is unknown.",
     },
     async () => {
       if (getInstanceRole() === "secondary") {
@@ -36,9 +37,10 @@ export default function register(server: McpServer): void {
         return NO_CLIENT_ERROR;
       }
 
+      const enabled = isRiskModeEnabled();
       return {
-        content: [{ type: "text" as const, text: formatActiveClientListForTool() }],
-        structuredContent: { data: { clients: getActiveClients().map(({ ws, pendingHttpCommands, pendingPollResolve, ...client }) => client) } },
+        content: [{ type: "text" as const, text: riskModeSummary(enabled) + "\n" + formatActiveClientListForTool() }],
+        structuredContent: { data: { riskModeEnabled: enabled, clients: getActiveClients().map(({ ws, pendingHttpCommands, pendingPollResolve, ...client }) => client) } },
       };
     }
   );

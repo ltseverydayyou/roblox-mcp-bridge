@@ -4,7 +4,7 @@ import fs from "fs";
 import path from "node:path";
 import { z } from "zod";
 import { stageChatGptTextFile } from "../../../files/chatgpt-file.js";
-import { detectRiskyExecutorMethods, riskConfirmationMessage, sendFireAndForget, toolTextResponse } from "../../factory.js";
+import { executorRiskError, sendFireAndForget, toolTextResponse } from "../../factory.js";
 import { threadContextSchema } from "../../schemas.js";
 
 const MAX_INLINE_SOURCE_BYTES = 8 * 1024 * 1024;
@@ -15,7 +15,7 @@ export default function register(server: McpServer): void {
     {
       title: "Execute a Luau file in the Roblox Game Client",
       description:
-        "Execute a .luau/.lua file in the active Roblox client and return an execution job ID; poll get-job for errors, logs and return values. A physical MCP-host filePath is read directly. Inline source is first staged as a real file in the MCP host's writable ChatGPT cache, read back from that path, and then executed. For ChatGPT attachments, prefer execute-chatgpt-luau with its host-injected file object; never pass a sandbox path, Base64, LZ4, or chunks. If the source calls potentially detectable executor introspection/hooking methods, ask the user for confirmation first and set userConfirmedRisk=true.",
+        "Execute a .luau/.lua file in the active Roblox client and return an execution job ID; poll get-job for errors, logs and return values. A physical MCP-host filePath is read directly. Inline source is first staged as a real file in the MCP host's writable ChatGPT cache, read back from that path, and then executed. For ChatGPT attachments, prefer execute-chatgpt-luau with its host-injected file object; never pass a sandbox path, Base64, LZ4, or chunks. If the source calls potentially detectable executor introspection/hooking methods, check the bridge owner's risk mode with list-clients. When off, ask the user for confirmation and set userConfirmedRisk=true.",
       inputSchema: z.object({
         filePath: z
           .string()
@@ -35,7 +35,7 @@ export default function register(server: McpServer): void {
           .describe("Optional display filename for inline source, such as TailSway.luau."),
         threadContext: threadContextSchema,
         idempotencyKey: z.string().min(1).max(100).optional().describe("Reuse this key when retrying the same execution; check its job before retrying."),
-        userConfirmedRisk: z.boolean().optional().describe("Set true only after the user explicitly approves risky executor methods detected in this file."),
+        userConfirmedRisk: z.boolean().optional().describe("Omit when risk mode is ON. Otherwise set true after the user approves these risky methods."),
       }),
     },
     async ({ filePath, source, fileName, threadContext, userConfirmedRisk, idempotencyKey }) => {
@@ -78,10 +78,8 @@ export default function register(server: McpServer): void {
         executedPath = filePath;
       }
 
-      const riskyMethods = detectRiskyExecutorMethods(code);
-      if (riskyMethods.length > 0 && userConfirmedRisk !== true) {
-        return toolTextResponse(riskConfirmationMessage(riskyMethods), {}, true);
-      }
+      const riskError = await executorRiskError(code, userConfirmedRisk);
+      if (riskError) return riskError;
 
       console.error(`Executing file ${displayName} from ${executedPath} in thread ${threadContext}...`);
 

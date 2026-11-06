@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { registerBridgeTool } from "../../register.js";
-import { detectRiskyExecutorMethods, sendAndWait, toolTextResponse, riskConfirmationMessage } from "../../factory.js";
+import { executorRiskError, sendAndWait, toolTextResponse } from "../../factory.js";
 import { maxOutputCharsSchema, threadContextSchema } from "../../schemas.js";
 import { getActiveClientId, getClientById } from "../../../bridge/handlers/shared/registry.js";
 import { getInstanceRole } from "../../../bridge/handlers/shared/communication.js";
@@ -16,11 +16,11 @@ export default function register(server: McpServer): void {
   }
   registerBridgeTool(server, "run-script", {
     title: "Run a managed script",
-    description: "Start or replace an agent-owned named Luau script. Use scope:connect, scope:spawn, scope:new, scope:set, scope:cleanup, and scope:wait to register resources for stop-script cleanup. Arbitrary unregistered resources cannot be cleaned automatically. Returns a job ID; poll get-job for errors/results.",
+    description: "Start or replace an agent-owned named Luau script. Use scope:connect, scope:spawn, scope:new, scope:set, scope:cleanup, and scope:wait to register resources for stop-script cleanup. Arbitrary unregistered resources cannot be cleaned automatically. Returns a job ID; poll get-job for errors/results. Risky methods require the bridge owner's risk mode or explicit user approval.",
     inputSchema: z.object({ name: z.string().min(1).max(100), code: z.string().min(1), threadContext: threadContextSchema, idempotencyKey: z.string().min(1).max(100).optional(), userConfirmedRisk: z.boolean().optional(), ...output }),
   }, async ({ code, ...input }) => {
-    const methods = detectRiskyExecutorMethods(code);
-    if (methods.length && input.userConfirmedRisk !== true) return toolTextResponse(riskConfirmationMessage(methods), {}, true);
+    const riskError = await executorRiskError(code, input.userConfirmedRisk);
+    if (riskError) return riskError;
     return sendAndWait({ type: "run-script", data: { ...input, source: code }, maxOutputChars: input.maxOutputChars });
   });
   tool("get-job", "Read execution status, captured output, return values, and compile/runtime errors. Completed jobs expire after 15 minutes. operation=delete releases a stopped/completed job.", z.object({ jobId: z.string(), operation: z.enum(["status", "delete"]).optional().default("status"), ...output }));

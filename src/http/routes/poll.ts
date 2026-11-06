@@ -1,11 +1,11 @@
-import { takeHttpCommands } from "../../bridge/handlers/shared/communication.js";
+import { prepareClientCommand, takeHttpCommands } from "../../bridge/handlers/shared/communication.js";
 import type { IncomingMessage, ServerResponse } from "http";
 import { getClientById } from "../../bridge/handlers/shared/registry.js";
 import { HTTP_POLL_TIMEOUT } from "../../config.js";
 
 function sendCommands(res: ServerResponse, commands: string[]): void {
   res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  res.end("[" + commands.join(",") + "]");
+  res.end("[" + commands.map(message => prepareClientCommand(message)).join(",") + "]");
 }
 
 export function GET(_req: IncomingMessage, res: ServerResponse, url: URL): void {

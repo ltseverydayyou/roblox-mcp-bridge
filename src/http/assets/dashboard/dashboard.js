@@ -23,11 +23,13 @@ function dashboardStoredGet(key) {
 }
 
 function dashboardStoredSet(key, value) {
-    if (ANDROID_MANAGER) {
-        try { window.AndroidManager.putSetting(key, String(value)); } catch {}
-        return;
+    try {
+        if (ANDROID_MANAGER) return window.AndroidManager.putSetting(key, String(value)) !== false;
+        localStorage.setItem(key, value);
+        return true;
+    } catch {
+        return false;
     }
-    localStorage.setItem(key, value);
 }
 
 function dashboardStoredRemove(key) {
@@ -52,18 +54,25 @@ let decompilerSettings = null;
 let decompilerRuntimeAdvancedOpen = false;
 const DASHBOARD_PREFERENCES_KEY = 'roblox-mcp-dashboard-preferences';
 const DASHBOARD_LAST_CLIENT_KEY = 'roblox-mcp-last-client';
-const DEFAULT_DASHBOARD_PREFERENCES = {
+const DEFAULT_APPEARANCE = {
+    theme: 'midnight',
     accent: '#3b82f6',
     density: 'comfortable',
     corners: 'rounded',
     codeFontSize: 13,
-    motion: true,
-    wrapToolOutput: true,
+    motion: 'full',
+    glow: true,
+    wrapToolOutput: true
+};
+const DEFAULT_DASHBOARD_PREFERENCES = {
+    ...DEFAULT_APPEARANCE,
     statusRefreshMs: 2000,
     scriptsRefreshMs: 5000,
     defaultClientView: 'overview',
     maxOutputChars: 6000,
-    rememberClient: true
+    rememberClient: true,
+    pauseBackground: true,
+    explorerPageSize: 30
 };
 let dashboardPreferences = loadDashboardPreferences();
 let statusRefreshTimer = null;
@@ -101,6 +110,7 @@ const viewSettings = $('viewSettings');
 const viewServerLogs = $('viewServerLogs');
 const viewScripts = $('viewScripts');
 const viewNilInstances = $('viewNilInstances');
+const viewExplorer = $('viewExplorer');
 const topbarBack = $('topbarBack');
 const sidebarNavHome = $('sidebarNavHome');
 const sidebarNavClient = $('sidebarNavClient');
@@ -139,26 +149,33 @@ const nilInstancesScanBtn = $('nilInstancesScanBtn');
 
 function normalizeDashboardPreferences(value) {
     const source = value && typeof value === 'object' ? value : {};
+    const theme = ['midnight', 'graphite', 'dusk', 'oled'].includes(source.theme) ? source.theme : DEFAULT_APPEARANCE.theme;
     const accent = /^#[0-9a-f]{6}$/i.test(source.accent || '') ? source.accent.toLowerCase() : DEFAULT_DASHBOARD_PREFERENCES.accent;
     const density = ['comfortable', 'compact'].includes(source.density) ? source.density : DEFAULT_DASHBOARD_PREFERENCES.density;
     const corners = ['rounded', 'soft', 'square'].includes(source.corners) ? source.corners : DEFAULT_DASHBOARD_PREFERENCES.corners;
-    const defaultClientView = ['overview', 'scripts', 'nil-instances', 'tools'].includes(source.defaultClientView) ? source.defaultClientView : DEFAULT_DASHBOARD_PREFERENCES.defaultClientView;
+    const defaultClientView = ['overview', 'explorer', 'scripts', 'nil-instances', 'tools'].includes(source.defaultClientView) ? source.defaultClientView : DEFAULT_DASHBOARD_PREFERENCES.defaultClientView;
     const statusRefreshMs = [1000, 2000, 5000, 10000].includes(Number(source.statusRefreshMs)) ? Number(source.statusRefreshMs) : DEFAULT_DASHBOARD_PREFERENCES.statusRefreshMs;
     const scriptsRefreshMs = [2000, 5000, 10000, 30000].includes(Number(source.scriptsRefreshMs)) ? Number(source.scriptsRefreshMs) : DEFAULT_DASHBOARD_PREFERENCES.scriptsRefreshMs;
     const codeFontSize = Math.min(18, Math.max(11, Math.round(Number(source.codeFontSize) || DEFAULT_DASHBOARD_PREFERENCES.codeFontSize)));
     const maxOutputChars = Math.min(32000, Math.max(1000, Math.round(Number(source.maxOutputChars) || DEFAULT_DASHBOARD_PREFERENCES.maxOutputChars)));
+    const motion = source.motion === false ? 'off' : (['full', 'reduced', 'off'].includes(source.motion) ? source.motion : DEFAULT_APPEARANCE.motion);
+    const explorerPageSize = [15, 30, 50].includes(Number(source.explorerPageSize)) ? Number(source.explorerPageSize) : DEFAULT_DASHBOARD_PREFERENCES.explorerPageSize;
     return {
+        theme,
         accent,
         density,
         corners,
         codeFontSize,
-        motion: source.motion !== false,
+        motion,
+        glow: source.glow !== false,
         wrapToolOutput: source.wrapToolOutput !== false,
         statusRefreshMs,
         scriptsRefreshMs,
         defaultClientView,
         maxOutputChars,
-        rememberClient: source.rememberClient !== false
+        rememberClient: source.rememberClient !== false,
+        pauseBackground: source.pauseBackground !== false,
+        explorerPageSize
     };
 }
 
@@ -177,6 +194,8 @@ function accentRgba(hex, alpha) {
 
 function applyDashboardPreferences() {
     const root = document.documentElement;
+    root.dataset.theme = dashboardPreferences.theme;
+    root.dataset.motion = dashboardPreferences.motion;
     const radii = {
         rounded: ['8px', '12px'],
         soft: ['5px', '8px'],
@@ -193,53 +212,58 @@ function applyDashboardPreferences() {
     root.style.setProperty('--radius-lg', radii[1]);
     root.style.setProperty('--code-font-size', `${dashboardPreferences.codeFontSize}px`);
     document.body.classList.toggle('dashboard-density-compact', dashboardPreferences.density === 'compact');
-    document.body.classList.toggle('dashboard-motion-off', dashboardPreferences.motion === false);
+    document.body.classList.toggle('dashboard-glow', dashboardPreferences.glow);
     document.body.classList.toggle('dashboard-tool-nowrap', dashboardPreferences.wrapToolOutput === false);
 }
 
-function populateDashboardPreferenceControls() {
-    if (!$('settingsAccentColor')) return;
+function populateDashboardAppearance() {
+    $('settingsTheme').value = dashboardPreferences.theme;
     $('settingsAccentColor').value = dashboardPreferences.accent;
     $('settingsDensity').value = dashboardPreferences.density;
     $('settingsCorners').value = dashboardPreferences.corners;
     $('settingsCodeFontSize').value = String(dashboardPreferences.codeFontSize);
     $('settingsCodeFontSizeValue').textContent = `${dashboardPreferences.codeFontSize}px`;
-    $('settingsMotion').checked = dashboardPreferences.motion;
+    $('settingsMotion').value = dashboardPreferences.motion;
+    $('settingsGlow').checked = dashboardPreferences.glow;
     $('settingsWrapToolOutput').checked = dashboardPreferences.wrapToolOutput;
+    $('settingsAccentPresets').querySelectorAll('[data-accent]').forEach(button => {
+        const active = button.dataset.accent.toLowerCase() === dashboardPreferences.accent;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+    });
+}
+
+function populateDashboardPreferenceControls() {
+    populateDashboardAppearance();
     $('settingsStatusRefresh').value = String(dashboardPreferences.statusRefreshMs);
     $('settingsScriptsRefresh').value = String(dashboardPreferences.scriptsRefreshMs);
     $('settingsDefaultClientView').value = dashboardPreferences.defaultClientView;
     $('settingsMaxOutputChars').value = String(dashboardPreferences.maxOutputChars);
     $('settingsRememberClient').checked = dashboardPreferences.rememberClient;
-    $('settingsAccentPresets').querySelectorAll('[data-accent]').forEach(button => {
-        button.classList.toggle('active', button.dataset.accent.toLowerCase() === dashboardPreferences.accent);
-    });
+    $('settingsPauseBackground').checked = dashboardPreferences.pauseBackground;
+    $('settingsExplorerPageSize').value = String(dashboardPreferences.explorerPageSize);
 }
 
-function readDashboardPreferenceControls() {
-    return normalizeDashboardPreferences({
+function readDashboardAppearance() {
+    return {
+        theme: $('settingsTheme').value,
         accent: $('settingsAccentColor').value,
         density: $('settingsDensity').value,
         corners: $('settingsCorners').value,
         codeFontSize: $('settingsCodeFontSize').value,
-        motion: $('settingsMotion').checked,
-        wrapToolOutput: $('settingsWrapToolOutput').checked,
-        statusRefreshMs: $('settingsStatusRefresh').value,
-        scriptsRefreshMs: $('settingsScriptsRefresh').value,
-        defaultClientView: $('settingsDefaultClientView').value,
-        maxOutputChars: $('settingsMaxOutputChars').value,
-        rememberClient: $('settingsRememberClient').checked
-    });
+        motion: $('settingsMotion').value,
+        glow: $('settingsGlow').checked,
+        wrapToolOutput: $('settingsWrapToolOutput').checked
+    };
 }
 
-function saveDashboardPreferences(message) {
-    dashboardPreferences = readDashboardPreferenceControls();
-    dashboardStoredSet(DASHBOARD_PREFERENCES_KEY, JSON.stringify(dashboardPreferences));
-    if (!dashboardPreferences.rememberClient) dashboardStoredRemove(DASHBOARD_LAST_CLIENT_KEY);
+function saveDashboardPreferences(changes, message) {
+    dashboardPreferences = normalizeDashboardPreferences({ ...dashboardPreferences, ...changes });
+    const saved = dashboardStoredSet(DASHBOARD_PREFERENCES_KEY, JSON.stringify(dashboardPreferences));
     applyDashboardPreferences();
-    populateDashboardPreferenceControls();
-    restartDashboardRefreshTimers();
-    showToast(message, 'success');
+    populateDashboardAppearance();
+    if (!saved) showToast('Could not save settings', 'error');
+    else if (message) showToast(message, 'success');
 }
 
 const SHINY_LOCAL_ENDPOINT = 'http://localhost:3000/luau/decompile';
@@ -458,7 +482,7 @@ function updateUptime() {
 setInterval(updateUptime, 1000);
 
 /* ── View switching ──────────────────────────────────────── */
-const allViews = () => [viewClients, viewOverview, viewTools, viewServer, viewSettings, viewServerLogs, viewScripts, viewNilInstances];
+const allViews = () => [viewClients, viewOverview, viewTools, viewServer, viewSettings, viewServerLogs, viewScripts, viewNilInstances, viewExplorer];
 
 function setMobileNavOpen(open) {
     const isOpen = Boolean(open);
@@ -494,7 +518,7 @@ function showView(name) {
         v.style.display = 'none';
         v.classList.remove('view--entering');
     });
-    const labels = {clients:'Clients',server:'Server','server-logs':'Logs',settings:'Settings',overview:'Overview',tools:'Tools',scripts:'Scripts','nil-instances':'Nil Instances'};
+    const labels = {clients:'Clients',server:'Server','server-logs':'Logs',settings:'Settings',overview:'Overview',tools:'Tools',scripts:'Scripts','nil-instances':'Nil Instances',explorer:'Explorer'};
     topbarSection.textContent = labels[name] || name;
 
     let targetView = null;
@@ -519,13 +543,14 @@ function showView(name) {
         viewNilInstances.style.display = 'block';
         renderNilInstances();
     }
+    else if (name === 'explorer') {
+        targetView = viewExplorer;
+        viewExplorer.style.display = 'block';
+        startExplorer();
+    }
 
-    // Only animate on actual navigation, not on re-entry to the same view
     if (targetView && prevView !== name) {
         targetView.classList.add('view--entering');
-        targetView.addEventListener('animationend', () => {
-            targetView.classList.remove('view--entering');
-        }, { once: true });
     }
 
     const activeNav = dashboardMode === 'home' ? sidebarNavHome : sidebarNavClient;
@@ -551,6 +576,7 @@ topbarBack.addEventListener('click', () => {
     selectedClientId = null;
     resetScriptsState();
     resetNilInstancesState();
+    resetExplorer();
     clientSelectorName.textContent = 'Select Client';
     clientSelectorAvatar.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 1 0-16 0"/></svg>';
     setSidebarMode('home');
@@ -768,12 +794,24 @@ function getTargetCopy() {
     return ADD_CLIENT_TARGETS[addClientTarget] || ADD_CLIENT_TARGETS.roblox;
 }
 
-function copyText(text, label) {
-    navigator.clipboard.writeText(text).then(() => {
-        showToast((label || 'Text') + ' copied', 'success');
-    }).catch(() => {
-        showToast('Failed to copy', 'error');
-    });
+async function copyText(text, label) {
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch {
+        const previous = document.activeElement;
+        const field = document.createElement('textarea');
+        field.value = text;
+        field.readOnly = true;
+        field.style.cssText = 'position:fixed;left:-9999px;top:0';
+        document.body.append(field);
+        field.select();
+        let copied = false;
+        try { copied = document.execCommand('copy'); } catch {}
+        field.remove();
+        previous?.focus();
+        if (!copied) return showToast('Failed to copy', 'error');
+    }
+    showToast((label || 'Text') + ' copied', 'success');
 }
 
 function shortenHomePath(path) {
@@ -1376,6 +1414,7 @@ function selectClient(clientId) {
     if (selectedClientId !== clientId) {
         resetScriptsState();
         resetNilInstancesState();
+        resetExplorer();
     }
     rememberedClientSuppressed = false;
     selectedClientId = clientId;
@@ -2471,6 +2510,242 @@ if (scriptsExportBtn) scriptsExportBtn.addEventListener('click', exportScripts);
 /* ── Nil Instances ───────────────────────────────────────── */
 const NIL_INSTANCE_RENDER_LIMIT = 4000;
 const NIL_INSTANCE_ICON = '<svg class="scripts-ficon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/></svg>';
+
+let explorer = null;
+const explorerTree = $('explorerTree');
+const explorerDetails = $('explorerDetails');
+const explorerTreeFilter = $('explorerTreeFilter');
+const explorerPropFilter = $('explorerPropFilter');
+
+function explorerElement(tag, className, text = '') {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    return el;
+}
+
+function explorerButton(label, action) {
+    const btn = explorerElement('button', 'settings-test-btn', label);
+    btn.type = 'button';
+    btn.addEventListener('click', action);
+    return btn;
+}
+
+function explorerMessage(text) {
+    return explorerElement('p', 'explorer-message', text);
+}
+
+function resetExplorer() {
+    if (explorer) {
+        explorer.abort.abort();
+        explorer.detailAbort?.abort();
+        clearTimeout(explorer.filterTimer);
+    }
+    explorer = null;
+    explorerTree.replaceChildren();
+    explorerDetails.replaceChildren(explorerMessage('Select an instance to read its properties.'));
+    explorerTreeFilter.value = '';
+    explorerPropFilter.value = '';
+    explorerPropFilter.disabled = true;
+}
+
+function startExplorer() {
+    const client = clients.find(entry => entry.clientId === selectedClientId);
+    if (!client || (explorer?.clientId === client.clientId && explorer.jobId === client.jobId)) return;
+    resetExplorer();
+    const root = createExplorerNode({ id: null, name: 'game', className: 'DataModel', hasChildren: true }, 0);
+    explorer = { clientId: client.clientId, jobId: client.jobId, abort: new AbortController(), root, selected: null };
+    explorerTree.append(root.el);
+    root.branch.hidden = false;
+    root.expand.setAttribute('aria-expanded', 'true');
+    void loadExplorerBranch(root);
+}
+
+async function fetchExplorer(state, operation, id, offset, limit, filter = '', signal = state.abort.signal) {
+    const query = new URLSearchParams({ clientId: state.clientId, jobId: state.jobId, operation, offset, limit, filter });
+    if (id) query.set('debugId', id);
+    const response = await fetch('/api/explorer?' + query, { signal });
+    if (!response.headers.get('content-type')?.includes('application/json')) {
+        throw new Error('Explorer needs the current bridge build.');
+    }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Explorer request failed.');
+    return data;
+}
+
+function createExplorerNode(info, depth) {
+    const el = explorerElement('div', 'explorer-node');
+    const row = explorerElement('div', 'explorer-row');
+    row.style.paddingInlineStart = Math.min(depth, 15) * 11 + 'px';
+    const branch = explorerElement('div', 'explorer-branch');
+    branch.hidden = true;
+    const expand = explorerElement('button', 'explorer-expand');
+    expand.type = 'button';
+    expand.disabled = !info.hasChildren;
+    expand.setAttribute('aria-label', 'Toggle children of ' + info.name);
+    expand.setAttribute('aria-expanded', 'false');
+    const select = explorerElement('button', 'explorer-select');
+    select.type = 'button';
+    select.title = info.name + ' · ' + info.className;
+    select.append(explorerElement('span', 'explorer-node-name', info.name), explorerElement('span', 'explorer-class', info.className));
+    row.append(expand, select);
+    el.append(row, branch);
+    const node = { ...info, el, row, select, branch, expand, depth, children: [] };
+    row.classList.toggle('selected', explorer?.selected?.id === info.id);
+    expand.addEventListener('click', () => {
+        branch.hidden = !branch.hidden;
+        expand.setAttribute('aria-expanded', String(!branch.hidden));
+        if (!branch.hidden && !node.loaded && !node.busy) void loadExplorerBranch(node);
+    });
+    select.addEventListener('click', () => {
+        explorer.selected?.row.classList.remove('selected');
+        explorer.selected = node;
+        row.classList.add('selected');
+        explorerPropFilter.value = '';
+        explorerPropFilter.disabled = false;
+        void loadExplorerProperties(node);
+    });
+    return node;
+}
+
+function explorerPager(offset, limit, data, go) {
+    const pager = explorerElement('div', 'explorer-pager');
+    pager.append(explorerElement('span', 'explorer-class', data.total
+        ? `${Math.min(offset + 1, data.total)}–${Math.min(offset + limit, data.total)} of ${data.total}`
+        : '0 results'));
+    if (offset > 0) pager.append(explorerButton('Previous', () => go(Math.max(0, offset - limit))));
+    if (Number.isInteger(data.nextOffset)) pager.append(explorerButton('Next', () => go(data.nextOffset)));
+    return pager;
+}
+
+function filterExplorerTree() {
+    if (!explorer) return;
+    const query = explorerTreeFilter.value.trim().toLowerCase();
+    function visit(node) {
+        let hasMatch = node.name.toLowerCase().includes(query) || node.className.toLowerCase().includes(query);
+        for (const child of node.children) {
+            if (visit(child)) hasMatch = true;
+        }
+        node.el.hidden = node.depth !== 0 && !hasMatch;
+        return hasMatch;
+    }
+    visit(explorer.root);
+}
+
+async function loadExplorerBranch(node, offset = 0) {
+    const state = explorer;
+    if (!state || node.busy) return;
+    node.busy = true;
+    node.children = [];
+    node.branch.replaceChildren(explorerMessage('Loading children…'));
+    const limit = dashboardPreferences.explorerPageSize;
+    try {
+        const data = await fetchExplorer(state, 'children', node.id, offset, limit);
+        if (explorer !== state) return;
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        node.children = entries.filter(entry => entry?.id).map(entry => createExplorerNode(entry, node.depth + 1));
+        node.branch.replaceChildren(...node.children.map(child => child.el));
+        if (offset > 0 || Number.isInteger(data.nextOffset)) {
+            node.branch.append(explorerPager(offset, limit, data, page => loadExplorerBranch(node, page)));
+        } else if (node.children.length === 0) {
+            node.branch.append(explorerMessage('No children.'));
+        }
+        node.loaded = true;
+        filterExplorerTree();
+    } catch (error) {
+        if (explorer === state) node.branch.replaceChildren(explorerMessage(error.message), explorerButton('Retry', () => loadExplorerBranch(node, offset)));
+    } finally {
+        node.busy = false;
+    }
+}
+
+function explorerValue(row) {
+    const val = row.value;
+    if (row.kind === 'unreadable') return 'Unavailable';
+    if (row.kind === 'nil') return 'nil';
+    if (typeof val !== 'object' || val === null) return val === '' ? '""' : String(val);
+    if (val.path) return val.path;
+    if (val.type === 'EnumItem') return val.enum + '.' + val.name;
+    if (val.type === 'Color3') return 'rgb(' + [val.r, val.g, val.b].map(value => Math.round(value * 255)).join(', ') + ')';
+    if (val.type === 'Vector2' || val.type === 'Vector3') return [val.x, val.y, val.z].filter(value => value !== undefined).join(', ');
+    if (val.type === 'CFrame' && Array.isArray(val.components)) return val.components.join(', ');
+    return JSON.stringify(val);
+}
+
+function explorerTable(title, rows) {
+    const section = explorerElement('section', 'explorer-values');
+    section.append(explorerElement('h4', '', title));
+    const list = explorerElement('dl', 'explorer-value-list');
+    for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row?.name) continue;
+        const name = explorerElement('dt', '', row.name);
+        name.title = row.kind;
+        const val = explorerElement('dd', '', explorerValue(row));
+        list.append(name, val);
+    }
+    section.append(list.children.length ? list : explorerMessage('No matching entries.'));
+    return section;
+}
+
+async function loadExplorerProperties(node, offset = 0) {
+    const state = explorer;
+    if (!state || node !== state.selected) return;
+    state.detailAbort?.abort();
+    const abort = new AbortController();
+    state.detailAbort = abort;
+    explorerDetails.replaceChildren(explorerMessage('Reading properties…'));
+    const limit = 30;
+    try {
+        const data = await fetchExplorer(state, 'properties', node.id, offset, limit, explorerPropFilter.value.trim(), abort.signal);
+        if (abort.signal.aborted || explorer !== state || state.selected !== node) return;
+        const summary = explorerElement('div', 'explorer-summary');
+        summary.append(
+            explorerElement('strong', '', data.name),
+            explorerElement('span', 'explorer-class', data.className + ' · ' + data.debugId),
+            explorerElement('code', '', data.path)
+        );
+        const actions = explorerElement('div', 'explorer-pager');
+        actions.append(
+            explorerButton('Copy path', () => copyText(data.path, 'Instance path')),
+            explorerButton('Refresh values', () => loadExplorerProperties(node, offset))
+        );
+        summary.append(actions);
+        explorerDetails.replaceChildren(summary, explorerTable(data.reflected ? 'Properties' : 'Common properties', data.properties));
+        if (offset > 0 || Number.isInteger(data.nextOffset)) {
+            explorerDetails.append(explorerPager(offset, limit, data, page => loadExplorerProperties(node, page)));
+        }
+        if (offset === 0) {
+            if (data.attributeCount && Array.isArray(data.attributes)) {
+                explorerDetails.append(explorerTable('Attributes (' + data.attributes.length + ' of ' + data.attributeCount + ')', data.attributes));
+            }
+            if (data.tagCount && Array.isArray(data.tags)) {
+                const tags = explorerElement('section', 'explorer-values');
+                tags.append(explorerElement('h4', '', 'Tags (' + data.tags.length + ' of ' + data.tagCount + ')'));
+                const items = explorerElement('div', 'explorer-tags');
+                for (const tag of data.tags) if (typeof tag === 'string') items.append(explorerElement('span', '', tag));
+                tags.append(items);
+                explorerDetails.append(tags);
+            }
+        }
+        explorerDetails.scrollTop = 0;
+    } catch (error) {
+        if (!abort.signal.aborted && explorer === state && state.selected === node) {
+            explorerDetails.replaceChildren(explorerMessage(error.message), explorerButton('Retry', () => loadExplorerProperties(node, offset)));
+        }
+    }
+}
+
+$('explorerRefresh').addEventListener('click', () => { resetExplorer(); startExplorer(); });
+explorerTreeFilter.addEventListener('input', filterExplorerTree);
+explorerPropFilter.addEventListener('input', () => {
+    if (!explorer?.selected) return;
+    clearTimeout(explorer.filterTimer);
+    const state = explorer;
+    const node = explorer.selected;
+    explorer.filterTimer = setTimeout(() => {
+        if (explorer === state) void loadExplorerProperties(node);
+    }, 180);
+});
 
 function resetNilInstancesState() {
     nilInstancesScan = null;
@@ -4923,32 +5198,34 @@ $('settingsAccentPresets').addEventListener('click', (event) => {
     const button = event.target.closest('[data-accent]');
     if (!button) return;
     $('settingsAccentColor').value = button.dataset.accent;
-    dashboardPreferences = normalizeDashboardPreferences({ ...readDashboardPreferenceControls(), accent: button.dataset.accent });
-    applyDashboardPreferences();
-    populateDashboardPreferenceControls();
-});
-$('settingsAccentColor').addEventListener('input', () => {
-    dashboardPreferences = normalizeDashboardPreferences({ ...readDashboardPreferenceControls(), accent: $('settingsAccentColor').value });
-    applyDashboardPreferences();
-    populateDashboardPreferenceControls();
+    saveDashboardPreferences(readDashboardAppearance());
 });
 $('settingsCodeFontSize').addEventListener('input', () => {
     $('settingsCodeFontSizeValue').textContent = `${$('settingsCodeFontSize').value}px`;
 });
-if (document.body.classList.contains('android-manager-mode')) {
-    if ($('settingsAppearanceTitle')) $('settingsAppearanceTitle').textContent = 'Manager appearance';
-    if ($('settingsAppearanceDesc')) $('settingsAppearanceDesc').textContent = 'Personalize the Android manager interface.';
+for (const id of ['settingsTheme', 'settingsAccentColor', 'settingsDensity', 'settingsCorners',
+    'settingsCodeFontSize', 'settingsMotion', 'settingsGlow', 'settingsWrapToolOutput']) {
+    $(id).addEventListener('change', () => saveDashboardPreferences(readDashboardAppearance()));
 }
-$('saveDashboardAppearanceBtn').addEventListener('click', () => saveDashboardPreferences(document.body.classList.contains('android-manager-mode') ? 'Manager appearance saved' : 'Dashboard appearance saved'));
-$('saveMcpPreferencesBtn').addEventListener('click', () => saveDashboardPreferences('MCP defaults saved'));
-$('resetDashboardPreferencesBtn').addEventListener('click', () => {
-    dashboardPreferences = { ...DEFAULT_DASHBOARD_PREFERENCES };
-    dashboardStoredRemove(DASHBOARD_PREFERENCES_KEY);
-    applyDashboardPreferences();
+if (document.body.classList.contains('android-manager-mode')) {
+    $('settingsAppearanceTitle').textContent = 'Manager appearance';
+    $('settingsAppearanceDesc').textContent = 'Personalize the Android manager. Appearance changes save automatically.';
+}
+$('saveMcpPreferencesBtn').addEventListener('click', () => {
+    saveDashboardPreferences({
+        statusRefreshMs: $('settingsStatusRefresh').value,
+        scriptsRefreshMs: $('settingsScriptsRefresh').value,
+        defaultClientView: $('settingsDefaultClientView').value,
+        maxOutputChars: $('settingsMaxOutputChars').value,
+        rememberClient: $('settingsRememberClient').checked,
+        pauseBackground: $('settingsPauseBackground').checked,
+        explorerPageSize: $('settingsExplorerPageSize').value
+    }, 'MCP defaults saved');
     populateDashboardPreferenceControls();
+    if (!dashboardPreferences.rememberClient) dashboardStoredRemove(DASHBOARD_LAST_CLIENT_KEY);
     restartDashboardRefreshTimers();
-    showToast('Dashboard preferences reset', 'success');
 });
+$('resetDashboardPreferencesBtn').addEventListener('click', () => saveDashboardPreferences(DEFAULT_APPEARANCE, 'Appearance reset'));
 $('saveSemanticEnabledBtn').addEventListener('click', () => saveSettings({enabled:$('settingsSemanticEnabled').checked}));
 $('saveProviderBtn').addEventListener('click', () => saveSettings({provider:settingsProvider}));
 $('saveOpenaiBtn').addEventListener('click', () => {
@@ -5202,6 +5479,7 @@ window.refreshAndroidManagerState = function refreshAndroidManagerState() {
     if (androidField('androidTunnelProfile') && document.activeElement !== androidField('androidTunnelProfile')) androidField('androidTunnelProfile').value = state.profile || 'roblox-executor';
     if (androidField('androidTunnelId') && document.activeElement !== androidField('androidTunnelId')) androidField('androidTunnelId').value = state.tunnelId || '';
     if (androidField('androidLanMode')) androidField('androidLanMode').checked = Boolean(state.lanMode);
+    androidField('androidRiskMode').checked = state.riskModeEnabled === true;
     if (androidField('androidRuntimeSource')) androidField('androidRuntimeSource').value = state.runtimeSource || '';
     const saveRuntimeKey = androidField('androidSaveRuntimeKey');
     const runtimeKeyInput = androidField('androidRuntimeKey');
@@ -5255,10 +5533,6 @@ window.refreshAndroidManagerState = function refreshAndroidManagerState() {
     setAndroidResult('androidTunnelStatus', `TUNNEL-CLIENT ${state.tunnelVersion || ''}: ${tunnelState}`, /^READY/i.test(tunnelState));
     refreshAndroidChatGptFiles();
 
-    const hint = androidField('dashboardPreferencesStorageHint');
-    if (hint) hint.textContent = storageReady
-        ? 'Saved in the app and mirrored to /storage/emulated/0/Android MCP/settings.json.'
-        : 'Saved in the app. Grant Android MCP storage access to also preserve these settings across reinstall.';
 };
 
 function initAndroidManagerUi() {
@@ -5270,6 +5544,19 @@ function initAndroidManagerUi() {
     if (settingsHeaderSub) settingsHeaderSub.textContent = 'Android bridge, tunnel, updates, files, and diagnostics';
     const panel = androidField('androidManagerSettings');
     if (panel) panel.style.display = 'block';
+    const appearanceJump = $('androidAppearanceJump');
+    appearanceJump.hidden = false;
+    appearanceJump.addEventListener('click', () => {
+        const smooth = dashboardPreferences.motion === 'full' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        $('dashboardAppearanceCard').scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
+    });
+    $('androidRiskMode').addEventListener('change', event => {
+        const enabled = event.target.checked;
+        let saved = false;
+        try { saved = window.AndroidManager.setRiskMode(enabled); } catch {}
+        window.refreshAndroidManagerState();
+        showToast(saved ? (enabled ? 'Agent risk mode enabled' : 'Agent risk mode disabled') : 'Could not save agent risk mode', saved ? 'success' : 'error');
+    });
 
     ['androidBridgePort', 'androidTunnelProfile', 'androidTunnelId', 'androidLanMode'].forEach(id => {
         androidField(id)?.addEventListener('change', saveAndroidManagerInputs);
@@ -5329,7 +5616,9 @@ function initAndroidManagerUi() {
     androidField('androidCopySetupStepsButton')?.addEventListener('click', () => window.AndroidManager.copyChatGptChecklist());
 
     window.refreshAndroidManagerState();
-    androidManagerRefreshTimer = setInterval(window.refreshAndroidManagerState, 1500);
+    androidManagerRefreshTimer = setInterval(() => {
+        if (!document.hidden) window.refreshAndroidManagerState();
+    }, 1500);
 }
 
 /* ── Polling ─────────────────────────────────────────────── */
@@ -5379,6 +5668,9 @@ async function updateStatus() {
         clients = data.clients || [];
         currentRelays = data.relayClients || 0;
         currentConnected = !!data.connected;
+        $('dashboardRiskModeStatus').textContent = data.riskModeEnabled === true
+            ? 'On. The bridge owner has authorized risky executor tools for connected AI agents.'
+            : 'Off. AI agents need explicit approval to use risky executor tools.';
         if (data.startedAt) startTime = data.startedAt;
         renderUpdatePrompt(data.update);
 
@@ -5395,6 +5687,8 @@ async function updateStatus() {
             showToast('Client disconnected', 'error');
             selectedClientId = null;
             resetScriptsState();
+            resetNilInstancesState();
+            resetExplorer();
             clientSelectorName.textContent = 'Select Client';
             clientSelectorAvatar.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 1 0-16 0"/></svg>';
             setSidebarMode('home');
@@ -5409,6 +5703,7 @@ async function updateStatus() {
         } else if (dashboardMode === 'home' && currentView === 'server-logs' && serverLogsLive) {
             fetchServerLogs();
         } else if (dashboardMode === 'client' && selectedClientId) {
+            if (currentView === 'explorer') startExplorer();
             updateOverview();
         }
     } catch (e) {}
@@ -5417,19 +5712,31 @@ async function updateStatus() {
 function restartDashboardRefreshTimers() {
     if (statusRefreshTimer) clearInterval(statusRefreshTimer);
     if (scriptsRefreshTimer) clearInterval(scriptsRefreshTimer);
-    statusRefreshTimer = setInterval(updateStatus, dashboardPreferences.statusRefreshMs);
+    statusRefreshTimer = setInterval(() => {
+        if (!dashboardPreferences.pauseBackground || !document.hidden) void updateStatus();
+    }, dashboardPreferences.statusRefreshMs);
     scriptsRefreshTimer = setInterval(() => {
+        if (dashboardPreferences.pauseBackground && document.hidden) return;
         if (dashboardMode === 'client' && currentView === 'scripts' && !scriptsViewingFile) fetchScripts();
     }, dashboardPreferences.scriptsRefreshMs);
 }
 
+applyDashboardPreferences();
+populateDashboardPreferenceControls();
 if (ANDROID_MANAGER) {
     initAndroidManagerUi();
     showView('settings');
 } else {
-    setInterval(refreshDecompilerHealth, 2000);
-    applyDashboardPreferences();
+    setInterval(() => {
+        if (!dashboardPreferences.pauseBackground || !document.hidden) refreshDecompilerHealth();
+    }, 2000);
     restartDashboardRefreshTimers();
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && dashboardPreferences.pauseBackground) {
+            void updateStatus();
+            if (currentView === 'scripts' && !scriptsViewingFile) void fetchScripts();
+        }
+    });
     loadSemanticSettings();
     updateStatus();
     setSidebarMode('home');

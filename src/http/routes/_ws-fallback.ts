@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import { handleRobloxResponse, isCommandLive } from "../../bridge/handlers/shared/communication.js";
+import { handleRobloxResponse, prepareClientCommand, takeHttpCommands } from "../../bridge/handlers/shared/communication.js";
 import {
   getClientIdByWs,
   getClientById,
@@ -60,11 +60,7 @@ export function WS(ws: WebSocket): void {
         ws.send(JSON.stringify({ type: "registered", clientId }));
         const client = getClientById(clientId);
         if (info.ready !== false && client?.ws === ws) {
-          while (client.pendingHttpCommands.length > 0) {
-            const message = client.pendingHttpCommands[0]!;
-            if (isCommandLive(message)) ws.send(message);
-            client.pendingHttpCommands.shift();
-          }
+          for (const message of takeHttpCommands(client)) ws.send(prepareClientCommand(message));
         }
         return;
       }

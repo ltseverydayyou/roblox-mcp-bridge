@@ -4,6 +4,7 @@ import {
   SendArbitraryDataToClient,
   getInstanceRole,
 } from "../bridge/handlers/shared/communication.js";
+import { isRiskModeEnabled } from "../bridge/risk-mode.js";
 import { getActiveClientId, resolveTargetClient } from "../bridge/handlers/shared/registry.js";
 import { RobloxResponse } from "../bridge/types.js";
 import { BASE_URL, WS_PORT } from "../config.js";
@@ -46,12 +47,28 @@ export function detectRiskyExecutorMethods(source: string): string[] {
   return found;
 }
 
-export function riskConfirmationMessage(methods: string[]): string {
+function riskConfirmationMessage(methods: string[]): string {
   return (
     `User confirmation required before using potentially detectable executor methods: ${methods.join(", ")}. ` +
     'Ask the user first, for example: "This step would use potentially detectable executor introspection/hooking methods: ' +
     `${methods.join(", ")}. Would you like me to continue?"`
   );
+}
+
+export async function executorRiskError(source: string, confirmed?: boolean): Promise<ToolTextResponse | undefined> {
+  if (confirmed === true) return;
+  const methods = detectRiskyExecutorMethods(source);
+  if (methods.length === 0) return;
+  if (getInstanceRole() === "primary") {
+    if (isRiskModeEnabled()) return;
+  } else {
+    const id = SendArbitraryDataToClient("get-risk-mode", {});
+    if (id && id !== "INVALID_CLIENT") {
+      const response = await GetResponseOfIdFromClient(id, 2000, requestContext()?.signal);
+      if ((response.data as { riskModeEnabled?: boolean } | undefined)?.riskModeEnabled === true) return;
+    }
+  }
+  return toolTextResponse(riskConfirmationMessage(methods), {}, true);
 }
 
 /**

@@ -4,6 +4,7 @@ import { TOOL_RESPONSE_TIMEOUT } from "../../../config.js";
 import type { DispatchResult, InstanceRole, RobloxClient, RobloxResponse, ResponseResolver } from "../../types.js";
 import { getClientById, resolveTargetClient } from "./registry.js";
 import { requestContext } from "../../request-context.js";
+import { isRiskModeEnabled } from "../../risk-mode.js";
 
 export class BridgeError extends Error {
   constructor(public code: string, message: string) { super(message); }
@@ -30,6 +31,19 @@ export function setRelaySocket(ws: WebSocket | null): void { relaySocket = ws; }
 function commandId(message: string): string { try { return JSON.parse(message).id ?? ""; } catch { return ""; } }
 export function isCommandLive(message: string): boolean {
   try { const data = JSON.parse(message); return !data.deadlineAt || data.deadlineAt > Date.now(); } catch { return false; }
+}
+
+const riskAwareCommands = new Set([
+  "execute", "get-data-by-code", "run-script", "recover-nil-scripts", "search-runtime-objects",
+  "inspect-runtime-object", "inspect-connections", "inspect-loaded-modules", "remote-spy",
+  "ensure-remote-spy", "state-observation",
+]);
+
+export function prepareClientCommand(message: string, data = JSON.parse(message)): string {
+  if (data.useSavedRisk === undefined) return message;
+  if (data.userConfirmedRisk !== true && isRiskModeEnabled()) data.userConfirmedRisk = true;
+  delete data.useSavedRisk;
+  return JSON.stringify(data);
 }
 
 export function takeHttpCommands(client: RobloxClient): string[] {
@@ -90,7 +104,7 @@ export function SendToClient(target: RobloxClient, message: string): void {
   }
   if (data.mutating) busyClients.set(target.clientId, data.id);
   try {
-  if (target.transport === "ws" && target.ws?.readyState === WebSocket.OPEN) target.ws.send(message);
+  if (target.transport === "ws" && target.ws?.readyState === WebSocket.OPEN) target.ws.send(prepareClientCommand(message, data));
   else if (target.transport === "http") {
     target.pendingHttpCommands = target.pendingHttpCommands.filter(isCommandLive);
     if (target.pendingHttpCommands.length >= MAX_PENDING) throw new BridgeError("QUEUE_FULL", "This client's HTTP command queue is full. No commands were discarded.");
@@ -140,7 +154,8 @@ export function SendArbitraryDataToClient(type: string, data: Record<string, unk
   const context = requestContext();
   const deadlineAt = typeof data.deadlineAt === "number" ? data.deadlineAt : Date.now() + TOOL_RESPONSE_TIMEOUT;
   const mutating = ["execute", "get-data-by-code", "run-script", "stop-script", "cancel-job", "get-job", "inspect-module", "inspect-connections", "click-button", "type-text-box", "interact", "remote-spy", "watch-events", "stop-watching", "state-observation", "observe-action"].includes(type);
-  const message = { ...data, id: requestId, type, deadlineAt, mutating, agentId: context?.agentId ?? data.agentId ?? "default" };
+  const message = { ...data, id: requestId, type, deadlineAt, mutating, agentId: context?.agentId ?? data.agentId ?? "default",
+    useSavedRisk: context?.useSavedRisk && riskAwareCommands.has(type) ? true : undefined };
   if (instanceRole === "secondary") {
     if (relaySocket?.readyState !== WebSocket.OPEN) return null;
     relaySocket.send(JSON.stringify({ ...message, ...(clientId ? { targetClientId: clientId } : {}) }));

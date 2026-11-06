@@ -5,6 +5,7 @@ import { getScriptSourceIndex } from "../../../bridge/handlers/shared/script-sou
 import { loadSemanticSettings, validateSemanticSettings } from "../../../semantic/settings.js";
 import { getSemanticIndexStats } from "../../../semantic/vector-index.js";
 import { getUpdateStatus } from "../../../update/checker.js";
+import { isRiskModeEnabled } from "../../../bridge/risk-mode.js";
 
 import { serverStartTime } from "../../../config.js";
 
@@ -22,6 +23,7 @@ export async function GET(_req: IncomingMessage, res: ServerResponse): Promise<v
       connected: active.length > 0,
       clientCount: active.length,
       role: "Primary",
+      riskModeEnabled: isRiskModeEnabled(),
       relayClients: relayClients.size,
       update: getUpdateStatus(),
       clients: active.map((c) => {

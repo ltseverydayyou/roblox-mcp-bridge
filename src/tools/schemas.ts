@@ -19,5 +19,6 @@ export const maxOutputCharsSchema = z
 export const userConfirmedRiskSchema = z
   .literal(true)
   .describe(
-    "Set true only after the user explicitly confirms this potentially detectable executor-introspection/hooking step. If the user already approved the same risky methods for the current workflow, that approval may be reused for follow-up calls in that workflow."
-  );
+    "Omit when the bridge owner's risk mode is ON. Otherwise set true after the user approves these risky methods for the current workflow."
+  )
+  .optional();

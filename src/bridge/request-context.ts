@@ -6,6 +6,7 @@ export interface RequestContext {
   agentId: string;
   requestId: string;
   signal?: AbortSignal;
+  useSavedRisk?: boolean;
 }
 
 const contexts = new AsyncLocalStorage<RequestContext>();

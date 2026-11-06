@@ -4,7 +4,7 @@ import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { stageChatGptTextFile, stageOpenAIFile } from "../../../files/chatgpt-file.js";
-import { detectRiskyExecutorMethods, riskConfirmationMessage, sendFireAndForget, toolTextResponse } from "../../factory.js";
+import { executorRiskError, sendFireAndForget, toolTextResponse } from "../../factory.js";
 import { threadContextSchema } from "../../schemas.js";
 import { openAIFileInputSchema } from "./file-schema.js";
 
@@ -87,7 +87,7 @@ export default function register(server: McpServer): void {
     {
       title: "Execute a ChatGPT Luau file",
       description:
-        "Execute a ChatGPT Luau attachment or generated file in the active Roblox client. The bridge stages it in a real writable MCP-host/Android file, reads it back from that path, and then executes it. Preferred: pass file as the complete ChatGPT-injected file object, never a /mnt/data pathname or bare file_id. Fallback: read the sandbox file and pass its complete text as source with fileName. Do not use LZ4, Base64, or chunked transfer workarounds. If the code calls potentially detectable executor introspection/hooking methods, ask the user for confirmation first and set userConfirmedRisk=true.",
+        "Execute a ChatGPT Luau attachment or generated file in the active Roblox client. The bridge stages it in a real writable MCP-host/Android file, reads it back from that path, and then executes it. Preferred: pass file as the complete ChatGPT-injected file object, never a /mnt/data pathname or bare file_id. Fallback: read the sandbox file and pass its complete text as source with fileName. Do not use LZ4, Base64, or chunked transfer workarounds. If the code calls potentially detectable executor introspection/hooking methods, check the bridge owner's risk mode with list-clients. When off, ask the user for confirmation and set userConfirmedRisk=true.",
       inputSchema: z
         .object({
           file: openAIFileInputSchema
@@ -108,7 +108,7 @@ export default function register(server: McpServer): void {
             .describe("Display filename for source fallback, such as patched-script.luau."),
           threadContext: threadContextSchema,
         idempotencyKey: z.string().min(1).max(100).optional().describe("Reuse this key when retrying the same execution; check its job before retrying."),
-          userConfirmedRisk: z.boolean().optional().describe("Set true only after the user explicitly approves risky executor methods detected in the downloaded file."),
+          userConfirmedRisk: z.boolean().optional().describe("Omit when risk mode is ON. Otherwise set true after the user approves these risky methods."),
         })
         .refine((input) => Boolean(input.file) !== Boolean(input.source), {
           message: "Provide exactly one of file (the complete ChatGPT file object) or source (the complete Luau text).",
@@ -166,10 +166,8 @@ export default function register(server: McpServer): void {
           );
         }
 
-        const riskyMethods = detectRiskyExecutorMethods(source);
-        if (riskyMethods.length > 0 && userConfirmedRisk !== true) {
-          return toolTextResponse(riskConfirmationMessage(riskyMethods), {}, true);
-        }
+        const riskError = await executorRiskError(source, userConfirmedRisk);
+        if (riskError) return riskError;
 
         console.error(
           `[ChatGPT File] Executing ${staged.fileName} from ${staged.localPath} (${bytes.length} bytes, encoding=${decoded.encoding}, sha256=${staged.sha256}) in thread ${threadContext}...`

@@ -135,6 +135,7 @@ public final class BridgeService extends Service {
             if (!chatGptFiles.isDirectory() && !chatGptFiles.mkdirs()) {
                 throw new IllegalStateException("Could not create ChatGPT file cache at " + chatGptFiles.getAbsolutePath());
             }
+            android.system.Os.setenv("ROBLOX_MCP_RISK_MODE_FILE", RiskMode.file(this).getAbsolutePath(), true);
             int result = NativeNode.start(new String[]{
                 "node", new File(runtime, "main.mjs").getAbsolutePath(),
                 Integer.toString(port), log.getAbsolutePath(), status.getAbsolutePath(), host, "",

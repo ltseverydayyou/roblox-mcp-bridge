@@ -132,7 +132,7 @@ Copy-Item -LiteralPath (Join-Path $repoRoot "dist") -Destination $assetTarget -R
 Copy-Item -LiteralPath (Join-Path $managerRoot "runtime\node_modules") -Destination $assetTarget -Recurse
 [System.IO.File]::WriteAllText(
     (Join-Path $assetTarget "runtime-version.txt"),
-    "$bridgeVersion-node18.17.1-tunnel0.0.12-arm64-r9`n",
+    "$bridgeVersion-node18.17.1-tunnel0.0.12-arm64-r10`n",
     [System.Text.UTF8Encoding]::new($false)
 )
 [System.IO.File]::WriteAllText(

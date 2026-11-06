@@ -30,7 +30,7 @@ export function registerBridgeTool<S extends z.ZodType>(server: McpServer, name:
     inputSchema: schema,
     outputSchema: resultSchema,
     annotations: { readOnlyHint: !mutates, destructiveHint: mutates, idempotentHint: !mutates, openWorldHint: true, ...config.annotations },
-  }, async (input: any, extra: any) => withRequestContext({ agentId: input.agentId ?? "default", signal: extra?.signal }, async () => {
+  }, async (input: any, extra: any) => withRequestContext({ agentId: input.agentId ?? "default", signal: extra?.signal, useSavedRisk: true }, async () => {
     const selected = input.clientId ?? (hostTools.has(name) && name !== "wait-for-ready" ? undefined : getActiveClientId());
     const local = getInstanceRole() === "primary" && (!hostTools.has(name) || name === "wait-for-ready") ? resolveTargetClient(selected) : null;
     const pinned = local?.clientId ?? selected;

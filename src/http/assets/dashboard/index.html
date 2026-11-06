@@ -63,6 +63,7 @@
             </nav>
             <nav class="sidebar-nav" id="sidebarNavClient" style="display:none">
                 <button class="sidebar-item sidebar-item--active" data-view="overview"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Overview</button>
+                <button class="sidebar-item" data-view="explorer"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="13" height="6" rx="1"/><rect x="9" y="15" width="13" height="6" rx="1"/><path d="M2 3v15h7M2 6h7"/></svg>Explorer</button>
                 <button class="sidebar-item" data-view="scripts"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>Scripts</button>
                 <button class="sidebar-item" data-view="nil-instances"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>Nil Instances</button>
                 <button class="sidebar-item" data-view="tools"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>Tools</button>
@@ -352,6 +353,32 @@
                 </div>
             </div>
 
+            <div class="view" id="viewExplorer" style="display:none">
+                <div class="scripts-header explorer-header">
+                    <div>
+                        <h2 class="scripts-title">Explorer</h2>
+                        <p class="scripts-sub">Browse the connected client's live instance tree and properties.</p>
+                    </div>
+                    <button class="settings-test-btn" id="explorerRefresh" type="button">Refresh tree</button>
+                </div>
+                <div class="explorer-layout">
+                    <section class="explorer-panel" aria-label="Instance hierarchy">
+                        <div class="explorer-panel-head">
+                            <h3>Instances</h3>
+                            <input id="explorerTreeFilter" type="search" aria-label="Filter loaded instances" placeholder="Filter loaded instances" autocomplete="off">
+                        </div>
+                        <div id="explorerTree" class="explorer-scroll"></div>
+                    </section>
+                    <section class="explorer-panel" aria-label="Instance properties">
+                        <div class="explorer-panel-head">
+                            <h3>Properties</h3>
+                            <input id="explorerPropFilter" type="search" aria-label="Filter properties" placeholder="Filter properties" autocomplete="off" maxlength="100" disabled>
+                        </div>
+                        <div id="explorerDetails" class="explorer-scroll" aria-live="polite"></div>
+                    </section>
+                </div>
+            </div>
+
             <!-- ─── Nil Instances view (client mode) ─────────── -->
             <div class="view" id="viewNilInstances" style="display:none">
                 <div class="scripts-header">
@@ -420,7 +447,7 @@
 
             <!-- ─── Settings view (home mode) ───────────────────── -->
             <div class="view" id="viewSettings" style="display:none">
-                <div class="settings-header"><h2 class="settings-title">Settings</h2><p class="settings-sub">Manage the Android MCP bridge, tunnel, updates, files, and diagnostics</p></div>
+                <div class="settings-header"><h2 class="settings-title">Settings</h2><p class="settings-sub">Manage the Android MCP bridge, tunnel, updates, files, and diagnostics</p><button class="settings-test-btn" type="button" id="androidAppearanceJump" hidden>Appearance</button></div>
                 <div id="androidManagerSettings" style="display:none">
                     <div class="settings-card">
                         <div class="settings-card-body">
@@ -445,6 +472,7 @@
                                 <div class="settings-field"><label>Runtime source</label><input id="androidRuntimeSource" type="text" readonly></div>
                             </div>
                             <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="androidLanMode"><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Host MCP site on this phone's LAN IP</span></label>
+                            <label class="settings-toggle-row risk-mode-toggle"><div class="toggle-switch"><input type="checkbox" id="androidRiskMode"><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span><strong>Agent risk mode</strong><small>Allow connected AI agents to use risky executor tools without asking each time.</small></span></label>
                             <div id="androidBridgeStatus" class="settings-test-result"></div>
                             <div id="androidLanAddress" class="settings-card-desc" style="margin-top:12px;margin-bottom:0"></div>
                         </div>
@@ -504,22 +532,24 @@
                         <div class="settings-card-footer"><div class="settings-card-actions"><button class="settings-test-btn" id="androidRefreshLogsButton">Refresh logs</button><button class="settings-test-btn" id="androidApiKeysButton">API keys</button><button class="settings-test-btn" id="androidTunnelsButton">Tunnels</button><button class="settings-test-btn" id="androidChatGptPluginsButton">Open ChatGPT Plugins</button><button class="settings-test-btn" id="androidCopySetupStepsButton">Copy setup steps</button></div></div>
                     </div>
                 </div>
-                <div class="settings-card dashboard-appearance-card">
+                <div class="settings-card dashboard-appearance-card" id="dashboardAppearanceCard">
                     <div class="settings-card-body">
                         <div class="settings-card-title" id="settingsAppearanceTitle">Dashboard appearance</div>
-                        <div class="settings-card-desc" id="settingsAppearanceDesc">Personalize the interface without changing bridge files.</div>
+                        <div class="settings-card-desc" id="settingsAppearanceDesc">Personalize the dashboard. Appearance changes save automatically.</div>
                         <div class="settings-control-grid">
+                            <div class="settings-field"><label for="settingsTheme">Theme</label><select id="settingsTheme"><option value="midnight">Midnight</option><option value="graphite">Graphite</option><option value="dusk">Dusk</option><option value="oled">OLED Black</option></select></div>
                             <div class="settings-field"><label for="settingsAccentColor">Accent color</label><div class="settings-color-row"><input type="color" id="settingsAccentColor" value="#3b82f6"><div class="settings-color-presets" id="settingsAccentPresets"><button type="button" data-accent="#3b82f6" style="--preset:#3b82f6" aria-label="Blue"></button><button type="button" data-accent="#8b5cf6" style="--preset:#8b5cf6" aria-label="Purple"></button><button type="button" data-accent="#ec4899" style="--preset:#ec4899" aria-label="Pink"></button><button type="button" data-accent="#22c55e" style="--preset:#22c55e" aria-label="Green"></button><button type="button" data-accent="#f59e0b" style="--preset:#f59e0b" aria-label="Amber"></button></div></div></div>
                             <div class="settings-field"><label for="settingsDensity">Interface density</label><select id="settingsDensity"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></div>
                             <div class="settings-field"><label for="settingsCorners">Corner style</label><select id="settingsCorners"><option value="rounded">Rounded</option><option value="soft">Soft</option><option value="square">Square</option></select></div>
                             <div class="settings-field"><label for="settingsCodeFontSize">Code font size <span id="settingsCodeFontSizeValue">13px</span></label><input type="range" id="settingsCodeFontSize" min="11" max="18" step="1" value="13"></div>
+                            <div class="settings-field"><label for="settingsMotion">Motion</label><select id="settingsMotion"><option value="full">Full</option><option value="reduced">Reduced</option><option value="off">Off</option></select></div>
                         </div>
                         <div class="settings-toggle-grid">
-                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsMotion" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Interface animations</span></label>
+                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsGlow" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Accent lighting</span></label>
                             <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsWrapToolOutput" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Wrap tool output</span></label>
                         </div>
                     </div>
-                    <div class="settings-card-footer"><button class="settings-delete-btn" id="resetDashboardPreferencesBtn">Reset</button><button class="settings-save-btn" id="saveDashboardAppearanceBtn">Save appearance</button></div>
+                    <div class="settings-card-footer"><button class="settings-delete-btn" id="resetDashboardPreferencesBtn">Reset appearance</button></div>
                 </div>
                 <div class="settings-card">
                     <div class="settings-card-body">
@@ -528,12 +558,23 @@
                         <div class="settings-control-grid">
                             <div class="settings-field"><label for="settingsStatusRefresh">Connection refresh</label><select id="settingsStatusRefresh"><option value="1000">1 second</option><option value="2000">2 seconds</option><option value="5000">5 seconds</option><option value="10000">10 seconds</option></select></div>
                             <div class="settings-field"><label for="settingsScriptsRefresh">Script refresh</label><select id="settingsScriptsRefresh"><option value="2000">2 seconds</option><option value="5000">5 seconds</option><option value="10000">10 seconds</option><option value="30000">30 seconds</option></select></div>
-                            <div class="settings-field"><label for="settingsDefaultClientView">Open clients on</label><select id="settingsDefaultClientView"><option value="overview">Overview</option><option value="scripts">Scripts</option><option value="nil-instances">Nil Instances</option><option value="tools">Tools</option></select></div>
+                            <div class="settings-field"><label for="settingsDefaultClientView">Open clients on</label><select id="settingsDefaultClientView"><option value="overview">Overview</option><option value="explorer">Explorer</option><option value="scripts">Scripts</option><option value="nil-instances">Nil Instances</option><option value="tools">Tools</option></select></div>
                             <div class="settings-field"><label for="settingsMaxOutputChars">Default response limit</label><input type="number" id="settingsMaxOutputChars" min="1000" max="32000" step="1000" value="6000"></div>
+                            <div class="settings-field"><label for="settingsExplorerPageSize">Explorer children per page</label><select id="settingsExplorerPageSize"><option value="15">15</option><option value="30">30</option><option value="50">50</option></select></div>
                         </div>
-                        <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsRememberClient" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Remember and reopen the last connected client</span></label>
+                        <div class="settings-toggle-grid">
+                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsRememberClient" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Remember and reopen the last connected client</span></label>
+                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsPauseBackground" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Pause live refresh in background tabs</span></label>
+                        </div>
                     </div>
                     <div class="settings-card-footer"><span class="settings-card-footer-hint" id="dashboardPreferencesStorageHint">Saved in this browser only.</span><button class="settings-save-btn" id="saveMcpPreferencesBtn">Save MCP defaults</button></div>
+                </div>
+                <div class="settings-card">
+                    <div class="settings-card-body">
+                        <div class="settings-card-title">Agent risk mode</div>
+                        <div class="settings-card-desc" id="dashboardRiskModeStatus" aria-live="polite">Checking bridge settings…</div>
+                        <p class="settings-card-footer-hint">Change this setting in the Windows or Android manager. Dashboard actions ask for confirmation separately.</p>
+                    </div>
                 </div>
                 <div class="settings-card">
                     <div class="settings-card-body">

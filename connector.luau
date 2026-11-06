@@ -632,7 +632,7 @@ local function GetRegistrationInfo()
         robloxVersion = GetRobloxVersion(),
         platform = GetPlatformName(),
         sessionId = GetStableClientSessionId(),
-        connectorVersion = "2.6.2",
+        connectorVersion = "2.6.3",
         protocolVersion = 2,
         ready = false,
     }
@@ -1913,7 +1913,7 @@ Owner.Bridge = Bridge
         local tools = {}
         for name in Bridge.Callbacks do table.insert(tools, name) end
         table.sort(tools)
-        return { ready = Bridge.Ready == true, transport = Bridge.Transport, webSocketDisabled = getgenv().DisableWebSocket == true, webSocketAvailable = WebSocketConnect ~= nil, fallbackReason = Bridge.Fallback, connectorVersion = "2.6.2", protocolVersion = 2, sessionId = GetStableClientSessionId(), placeId = game.PlaceId, jobId = game.JobId, characterReady = Players.LocalPlayer and Players.LocalPlayer.Character ~= nil, supportedTools = tools }
+        return { ready = Bridge.Ready == true, transport = Bridge.Transport, webSocketDisabled = getgenv().DisableWebSocket == true, webSocketAvailable = WebSocketConnect ~= nil, fallbackReason = Bridge.Fallback, connectorVersion = "2.6.3", protocolVersion = 2, sessionId = GetStableClientSessionId(), placeId = game.PlaceId, jobId = game.JobId, characterReady = Players.LocalPlayer and Players.LocalPlayer.Character ~= nil, supportedTools = tools }
     end)
 
     Bridge:BindToTypeRaw("get-console-output", function(data)
@@ -2135,6 +2135,73 @@ Owner.Bridge = Bridge
         return page
     end)
 
+    local function AddUnique(target, seen, values)
+        for _, propertyName in ipairs(values) do
+            if not seen[propertyName] then
+                seen[propertyName] = true
+                table.insert(target, propertyName)
+            end
+        end
+    end
+
+    local function GetDefaultProperties(instance)
+        local properties = {}
+        local seen = {}
+        AddUnique(properties, seen, { "Archivable" })
+
+        if instance:IsA("BasePart") then
+            AddUnique(properties, seen, {
+                "Anchored", "CanCollide", "CanQuery", "CanTouch", "CastShadow",
+                "CFrame", "Position", "Size", "Color", "Material", "Transparency",
+                "AssemblyLinearVelocity", "AssemblyAngularVelocity",
+            })
+        end
+        if instance:IsA("Model") then
+            AddUnique(properties, seen, { "PrimaryPart", "WorldPivot" })
+        end
+        if instance:IsA("GuiObject") then
+            AddUnique(properties, seen, {
+                "Visible", "Active", "Position", "Size", "AnchorPoint", "ZIndex",
+                "BackgroundColor3", "BackgroundTransparency",
+            })
+        end
+        if instance:IsA("TextLabel") or instance:IsA("TextButton") or instance:IsA("TextBox") then
+            AddUnique(properties, seen, { "Text", "TextColor3", "TextSize", "TextTransparency" })
+        end
+        if instance:IsA("ValueBase") then
+            AddUnique(properties, seen, { "Value" })
+        end
+        if instance:IsA("Humanoid") then
+            AddUnique(properties, seen, {
+                "Health", "MaxHealth", "WalkSpeed", "JumpPower", "AutoRotate", "RigType",
+                "MoveDirection", "FloorMaterial",
+            })
+        end
+        if instance:IsA("BaseScript") then
+            AddUnique(properties, seen, { "Enabled", "RunContext" })
+        end
+        if instance:IsA("Sound") then
+            AddUnique(properties, seen, { "SoundId", "Volume", "PlaybackSpeed", "Playing", "TimePosition" })
+        end
+        if instance:IsA("Animation") then
+            AddUnique(properties, seen, { "AnimationId" })
+        end
+        if instance:IsA("Decal") or instance:IsA("Texture") then
+            AddUnique(properties, seen, { "Texture", "Color3", "Transparency" })
+        end
+        if instance:IsA("MeshPart") then
+            AddUnique(properties, seen, { "MeshId", "TextureID" })
+        end
+        if instance:IsA("ProximityPrompt") then
+            AddUnique(properties, seen, {
+                "ActionText", "ObjectText", "Enabled", "HoldDuration",
+                "KeyboardKeyCode", "MaxActivationDistance", "RequiresLineOfSight",
+            })
+        end
+
+        return properties
+    end
+
     Bridge:BindToType("inspect-instances", function(data)
         local targets = data.targets
         if typeof(targets) ~= "table" or #targets == 0 then
@@ -2152,73 +2219,6 @@ Owner.Bridge = Bridge
         local includeTags = data.includeTags ~= false
         local includeChildren = data.includeChildren ~= false
         local requestedProperties = data.properties
-
-        local function AddUnique(target, seen, values)
-            for _, propertyName in ipairs(values) do
-                if not seen[propertyName] then
-                    seen[propertyName] = true
-                    table.insert(target, propertyName)
-                end
-            end
-        end
-
-        local function GetDefaultProperties(instance)
-            local properties = {}
-            local seen = {}
-            AddUnique(properties, seen, { "Archivable" })
-
-            if instance:IsA("BasePart") then
-                AddUnique(properties, seen, {
-                    "Anchored", "CanCollide", "CanQuery", "CanTouch", "CastShadow",
-                    "CFrame", "Position", "Size", "Color", "Material", "Transparency",
-                    "AssemblyLinearVelocity", "AssemblyAngularVelocity",
-                })
-            end
-            if instance:IsA("Model") then
-                AddUnique(properties, seen, { "PrimaryPart", "WorldPivot" })
-            end
-            if instance:IsA("GuiObject") then
-                AddUnique(properties, seen, {
-                    "Visible", "Active", "Position", "Size", "AnchorPoint", "ZIndex",
-                    "BackgroundColor3", "BackgroundTransparency",
-                })
-            end
-            if instance:IsA("TextLabel") or instance:IsA("TextButton") or instance:IsA("TextBox") then
-                AddUnique(properties, seen, { "Text", "TextColor3", "TextSize", "TextTransparency" })
-            end
-            if instance:IsA("ValueBase") then
-                AddUnique(properties, seen, { "Value" })
-            end
-            if instance:IsA("Humanoid") then
-                AddUnique(properties, seen, {
-                    "Health", "MaxHealth", "WalkSpeed", "JumpPower", "AutoRotate", "RigType",
-                    "MoveDirection", "FloorMaterial",
-                })
-            end
-            if instance:IsA("BaseScript") then
-                AddUnique(properties, seen, { "Enabled", "RunContext" })
-            end
-            if instance:IsA("Sound") then
-                AddUnique(properties, seen, { "SoundId", "Volume", "PlaybackSpeed", "Playing", "TimePosition" })
-            end
-            if instance:IsA("Animation") then
-                AddUnique(properties, seen, { "AnimationId" })
-            end
-            if instance:IsA("Decal") or instance:IsA("Texture") then
-                AddUnique(properties, seen, { "Texture", "Color3", "Transparency" })
-            end
-            if instance:IsA("MeshPart") then
-                AddUnique(properties, seen, { "MeshId", "TextureID" })
-            end
-            if instance:IsA("ProximityPrompt") then
-                AddUnique(properties, seen, {
-                    "ActionText", "ObjectText", "Enabled", "HoldDuration",
-                    "KeyboardKeyCode", "MaxActivationDistance", "RequiresLineOfSight",
-                })
-            end
-
-            return properties
-        end
 
         local function ReadProperties(instance, propertyNames)
             local values = {}
@@ -2302,6 +2302,143 @@ Owner.Bridge = Bridge
         return {
             count = #results,
             results = results,
+        }
+    end)
+
+    local ExplorerInstances = {}
+    local ExplorerSlots = {}
+    local ExplorerSlot = 1
+    local ExplorerProperties = {}
+
+    local function ExplorerText(value, limit)
+        if #value > limit then
+            local stop = utf8.offset(value, 0, limit + 1)
+            value = value:sub(1, (stop or limit + 1) - 1) .. "…"
+        end
+        return utf8.len(value) and value or "[Invalid UTF-8]"
+    end
+
+    local function ExplorerNode(instance)
+        local id = instance:GetDebugId()
+        if not ExplorerInstances[id] then
+            local oldId = ExplorerSlots[ExplorerSlot]
+            if oldId then ExplorerInstances[oldId] = nil end
+            ExplorerSlots[ExplorerSlot] = id
+            ExplorerSlot = ExplorerSlot % 2048 + 1
+            ExplorerInstances[id] = instance
+        end
+        return {
+            id = id,
+            name = ExplorerText(instance.Name, 120),
+            className = instance.ClassName,
+            hasChildren = instance:FindFirstChildWhichIsA("Instance") ~= nil,
+        }
+    end
+
+    local function ExplorerValue(name, value)
+        local kind = typeof(value)
+        if kind == "string" then value = ExplorerText(value, 240) end
+        if kind == "Instance" then
+            value = { type = kind, path = ExplorerText(SafeFullName(value), 240) }
+        end
+        return { name = name, kind = kind, value = value }
+    end
+
+    Bridge:BindToType("explore-instances", function(data)
+        local instance = if data.debugId then ExplorerInstances[data.debugId] else game
+        assert(instance and (instance == game or instance:IsDescendantOf(game)), "Instance unavailable. Refresh the tree to get the current hierarchy.")
+        local offset = math.clamp(math.floor(tonumber(data.offset) or 0), 0, 1000000)
+        local limit = math.clamp(math.floor(tonumber(data.limit) or 30), 1, 50)
+        if data.operation == "children" then
+            local children = instance:GetChildren()
+            local entries = {}
+            local last = math.min(#children, offset + limit)
+            for i = offset + 1, last do
+                entries[#entries + 1] = ExplorerNode(children[i])
+            end
+            return { entries = entries, total = #children, nextOffset = if last < #children then last else nil }
+        end
+
+        assert(data.operation == "properties", "Invalid Explorer operation.")
+        local class = instance.ClassName
+        local catalog = ExplorerProperties[class]
+        if not catalog then
+            local names = { "Name", "ClassName", "Parent" }
+            local seen = { Name = true, ClassName = true, Parent = true }
+            local ok, props = pcall(function()
+                return game:GetService("ReflectionService"):GetPropertiesOfClass(class)
+            end)
+            local reflected = ok and typeof(props) == "table" and #props > 0
+            if reflected then
+                for _, prop in props do
+                    local name = prop.Name
+                    if typeof(name) == "string" and not seen[name] then
+                        names[#names + 1] = name
+                        seen[name] = true
+                    end
+                end
+            else
+                AddUnique(names, seen, GetDefaultProperties(instance))
+            end
+            table.sort(names)
+            catalog = { names = names, reflected = reflected }
+            ExplorerProperties[class] = catalog
+        end
+
+        local names = catalog.names
+        local filter = typeof(data.filter) == "string" and data.filter:sub(1, 100) or ""
+        if filter ~= "" then
+            names = {}
+            local query = string.lower(filter)
+            for _, name in catalog.names do
+                if string.find(string.lower(name), query, 1, true) then names[#names + 1] = name end
+            end
+            if #names == 0 and not catalog.reflected and filter:match("^[%a][%w_]*$") then
+                names[1] = filter
+            end
+        end
+
+        local rows = {}
+        local last = math.min(#names, offset + math.min(limit, 30))
+        for i = offset + 1, last do
+            local name = names[i]
+            local ok, value = pcall(function() return instance[name] end)
+            rows[#rows + 1] = if ok and typeof(value) ~= "function" and typeof(value) ~= "RBXScriptSignal"
+                then ExplorerValue(name, value)
+                else { name = name, kind = "unreadable" }
+        end
+
+        local attributes, tags = {}, {}
+        local attrCount, tagCount = 0, 0
+        if offset == 0 then
+            local values = instance:GetAttributes()
+            local keys = {}
+            for name in values do keys[#keys + 1] = name end
+            table.sort(keys)
+            attrCount = #keys
+            for i = 1, math.min(attrCount, 24) do
+                local name = keys[i]
+                attributes[i] = ExplorerValue(ExplorerText(name, 100), values[name])
+            end
+            local allTags = CollectionService:GetTags(instance)
+            tagCount = #allTags
+            table.sort(allTags)
+            for i = 1, math.min(tagCount, 30) do tags[i] = ExplorerText(allTags[i], 80) end
+        end
+
+        return {
+            name = ExplorerText(instance.Name, 120),
+            className = class,
+            path = if instance == game then "game" else ExplorerText(SafeFullName(instance), 480),
+            debugId = instance:GetDebugId(),
+            reflected = catalog.reflected,
+            properties = rows,
+            total = #names,
+            nextOffset = if last < #names then last else nil,
+            attributes = attributes,
+            attributeCount = attrCount,
+            tags = tags,
+            tagCount = tagCount,
         }
     end)
 
@@ -2839,7 +2976,7 @@ Owner.Bridge = Bridge
         return {
             executor = executorName,
             version = executorVersion,
-            connectorVersion = "2.6.2",
+            connectorVersion = "2.6.3",
             protocolVersion = 2,
             capabilities = caps,
             resolvedApis = resolved,

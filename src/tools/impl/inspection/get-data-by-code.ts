@@ -1,7 +1,7 @@
 import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { detectRiskyExecutorMethods, describeResponse, riskConfirmationMessage, sendAndWait, toolTextResponse } from "../../factory.js";
+import { executorRiskError, describeResponse, sendAndWait } from "../../factory.js";
 import { maxOutputCharsSchema, threadContextSchema } from "../../schemas.js";
 
 export default function register(server: McpServer): void {
@@ -10,7 +10,7 @@ export default function register(server: McpServer): void {
     {
       title: "Get data by code",
       description:
-        "Execute Luau in the active Roblox client and return serialized raw Lua values. If the probe calls potentially detectable executor introspection/hooking methods, ask the user for confirmation first and set userConfirmedRisk=true. Safe targeted probes do not need the flag. Prefer specialized inspection tools when possible.",
+        "Execute Luau in the active Roblox client and return serialized raw Lua values. If the probe calls potentially detectable executor introspection/hooking methods, check the bridge owner's risk mode with list-clients. When off, ask the user for confirmation and set userConfirmedRisk=true. Safe targeted probes do not need the flag. Prefer specialized inspection tools when possible.",
       inputSchema: z.object({
         code: z
           .string()
@@ -26,14 +26,12 @@ export default function register(server: McpServer): void {
           .optional()
           .default(15000),
         maxOutputChars: maxOutputCharsSchema,
-        userConfirmedRisk: z.boolean().optional().describe("Set true only after the user explicitly approves risky executor methods detected in this probe."),
+        userConfirmedRisk: z.boolean().optional().describe("Omit when risk mode is ON. Otherwise set true after the user approves these risky methods."),
       }),
     },
     async ({ code, threadContext, timeout, maxOutputChars, userConfirmedRisk }) => {
-      const riskyMethods = detectRiskyExecutorMethods(code);
-      if (riskyMethods.length > 0 && userConfirmedRisk !== true) {
-        return toolTextResponse(riskConfirmationMessage(riskyMethods), {}, true);
-      }
+      const riskError = await executorRiskError(code, userConfirmedRisk);
+      if (riskError) return riskError;
       console.error(`Executing code in thread ${threadContext}...`);
       const clampedTimeout = Math.min(Math.max(timeout, 1000), 120000);
 

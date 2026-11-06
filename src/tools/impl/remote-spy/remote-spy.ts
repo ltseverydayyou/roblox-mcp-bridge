@@ -65,7 +65,7 @@ export default function register(server: McpServer): void {
     {
       title: "Inspect and control Cobalt remote spy",
       description:
-        "RISK-AWARE Cobalt remote spy. operation=status is safe and does NOT load Cobalt. Before any other operation, ask the user for confirmation because starting/using Cobalt may install executor hooks that could be detectable; then set userConfirmedRisk=true. If the user already approved Cobalt for the current workflow, reuse that approval for follow-ups. Use operation=list before changing a remote. block/unblock prevents or permits matching calls; ignore/unignore only changes whether matching calls are logged. State changes accept an exact remoteName or the preferred remoteDebugId; list.nameFilter is a case-insensitive substring filter. Start with summaryOnly=true and small limits, then request arguments only for a narrowed remote.",
+        "RISK-AWARE Cobalt remote spy. operation=status is safe and does NOT load Cobalt. Other operations may install detectable executor hooks. If risk mode is off, ask the user and set userConfirmedRisk=true. Approval for the current workflow may be reused for follow-ups. Use operation=list before changing a remote. block/unblock prevents or permits matching calls; ignore/unignore only changes whether matching calls are logged. State changes accept an exact remoteName or the preferred remoteDebugId; list.nameFilter is a case-insensitive substring filter. Start with summaryOnly=true and small limits, then request arguments only for a narrowed remote.",
       inputSchema,
     },
     async (input) => {

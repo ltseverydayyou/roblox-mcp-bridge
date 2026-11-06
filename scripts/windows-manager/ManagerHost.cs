@@ -293,8 +293,43 @@ namespace RobloxMcpWebManager
             File.WriteAllText(configPath, json.Serialize(config), new UTF8Encoding(false));
         }
 
+        private static string RiskModePath()
+        {
+            string path = Environment.GetEnvironmentVariable("ROBLOX_MCP_RISK_MODE_FILE");
+            return String.IsNullOrWhiteSpace(path)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".roblox-mcp", "risk-mode")
+                : Path.GetFullPath(path);
+        }
+
+        private void SendRiskMode()
+        {
+            bool enabled = false;
+            try { enabled = File.ReadAllText(RiskModePath()).Trim() == "true"; } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            Send(new Dictionary<string, object> { ["type"] = "riskMode", ["enabled"] = enabled });
+        }
+
+        private void SaveRiskMode(bool enabled)
+        {
+            string path = RiskModePath();
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllText(temp, enabled ? "true" : "false", new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+                Toast(enabled ? "Agent risk mode enabled" : "Agent risk mode disabled", "success");
+            }
+            finally
+            {
+                try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                SendRiskMode();
+            }
+        }
+
         private void WebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
+            if (!String.Equals(e.Source, "https://manager.local/manager.html", StringComparison.OrdinalIgnoreCase)) return;
             try
             {
                 var msg = json.Deserialize<Dictionary<string, object>>(e.TryGetWebMessageAsString());
@@ -307,12 +342,17 @@ namespace RobloxMcpWebManager
                             File.WriteAllText(startupReady, GetInstalledVersion(), new UTF8Encoding(false));
                         ReportUpdateResult();
                         SendConfig();
+                        SendRiskMode();
                         SendStatus();
                         _ = CheckManagerUpdateAsync();
                         _ = CheckSourceAsync(true);
                         EnsureUpdatePolling();
                         break;
-                    case "status": SendStatus(); break;
+                    case "status": SendRiskMode(); SendStatus(); break;
+                    case "saveRiskMode":
+                        object risk;
+                        if (msg.TryGetValue("enabled", out risk) && risk is bool) SaveRiskMode((bool)risk);
+                        break;
                     case "checkSource": _ = CheckSourceAsync(true); break;
                     case "updateSource": _ = UpdateSourceAsync(); break;
                     case "startBridge": _ = StartBridgeAsync(); break;

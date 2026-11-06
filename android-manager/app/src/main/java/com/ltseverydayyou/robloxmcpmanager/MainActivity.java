@@ -9,6 +9,7 @@ import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -55,11 +56,11 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 public final class MainActivity extends Activity {
-    private static final String PREFS = "manager_settings";
     private static final String API_KEYS_URL = "https://platform.openai.com/settings/organization/api-keys";
     private static final String TUNNELS_URL = "https://platform.openai.com/settings/organization/tunnels";
     private static final String CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
     private ExternalSettings preferences;
+    private SharedPreferences dashboardSettings;
     private WebView managerWebView;
     private TextView runtimeStatus;
     private TextView healthSummary;
@@ -89,6 +90,7 @@ public final class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         applySystemBarInsets();
         preferences = new ExternalSettings(this);
+        dashboardSettings = getSharedPreferences("dashboard_settings", MODE_PRIVATE);
         bindViews();
         loadSettings();
         wireActions();
@@ -117,6 +119,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        managerWebView.onResume();
         if (ExternalSettings.hasStorageAccess(this)) {
             preferences.reload();
             loadSettings();
@@ -144,6 +147,11 @@ public final class MainActivity extends Activity {
         }
     }
 
+    @Override protected void onPause() {
+        managerWebView.onPause();
+        super.onPause();
+    }
+
     @Override protected void onStop() {
         saveSettings();
         super.onStop();
@@ -156,6 +164,12 @@ public final class MainActivity extends Activity {
         }
         for (ObjectAnimator animator : busyStatusAnimators.values()) animator.cancel();
         busyStatusAnimators.clear();
+        managerWebView.removeJavascriptInterface("AndroidManager");
+        if (managerWebView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) managerWebView.getParent()).removeView(managerWebView);
+        }
+        managerWebView.destroy();
+        managerWebView = null;
         super.onDestroy();
     }
 
@@ -205,11 +219,12 @@ public final class MainActivity extends Activity {
         managerWebView.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                String host = uri.getHost();
-                if (host != null && (host.equals("127.0.0.1") || host.equals("localhost"))) return false;
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                } catch (Exception ignored) {
+                String scheme = uri.getScheme();
+                if (request.isForMainFrame() && ("http".equals(scheme) || "https".equals(scheme))) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (Exception ignored) {
+                    }
                 }
                 return true;
             }
@@ -222,6 +237,7 @@ public final class MainActivity extends Activity {
         try {
             String html = readAssetText("dashboard/index.html");
             html = html.replace("<body>", "<body class=\"android-manager-mode\">");
+            html = html.replaceAll("(?m)^\\s*<script src=\"https://cdnjs\\.cloudflare\\.com/[^\"]+\" defer></script>\\r?\\n", "");
             String css = readAssetText("dashboard/dashboard.css");
             String javascript = readAssetText("dashboard/dashboard.js");
             html = html.replace("<link rel=\"stylesheet\" href=\"/dashboard.css\">", "<style>" + css + "</style>");
@@ -247,8 +263,10 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshManagerWebViewState() {
-        if (managerWebView == null) return;
-        managerWebView.post(() -> managerWebView.evaluateJavascript("if(window.refreshAndroidManagerState){window.refreshAndroidManagerState();}", null));
+        WebView web = managerWebView;
+        if (web != null) web.post(() -> {
+            if (web == managerWebView) web.evaluateJavascript("if(window.refreshAndroidManagerState){window.refreshAndroidManagerState();}", null);
+        });
     }
 
     private void syncHiddenManagerInputs(String portValue, String profile, String tunnelId, boolean lanMode, String runtimeKey) {
@@ -362,6 +380,7 @@ public final class MainActivity extends Activity {
                 state.put("tunnelId", preferences.getString("tunnelId", ""));
                 state.put("lanMode", preferences.getBoolean("lanMode", false));
                 state.put("lanWarningAccepted", preferences.getBoolean("lanWarningAccepted", false));
+                state.put("riskModeEnabled", RiskMode.enabled(MainActivity.this));
                 state.put("lanAddress", findLanIpv4Address() == null ? "" : findLanIpv4Address());
                 state.put("bridgeDesired", BridgeService.shouldBeRunning(MainActivity.this));
                 state.put("bridgeState", readServiceState());
@@ -384,15 +403,24 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface public String getSetting(String key, String fallback) {
-            return preferences.getString(key, fallback == null ? "" : fallback);
+            String stored = dashboardSettings.getString(key, null);
+            if (stored != null) return stored;
+            String legacy = preferences.getString(key, null);
+            if (legacy == null) return fallback == null ? "" : fallback;
+            dashboardSettings.edit().putString(key, legacy).commit();
+            return legacy;
         }
 
-        @JavascriptInterface public void putSetting(String key, String value) {
-            preferences.edit().putString(key, value == null ? "" : value).apply();
+        @JavascriptInterface public boolean putSetting(String key, String value) {
+            return dashboardSettings.edit().putString(key, value == null ? "" : value).commit();
         }
 
         @JavascriptInterface public void removeSetting(String key) {
-            preferences.edit().remove(key).apply();
+            dashboardSettings.edit().putString(key, "").commit();
+        }
+
+        @JavascriptInterface public boolean setRiskMode(boolean enabled) {
+            return RiskMode.save(MainActivity.this, enabled);
         }
 
         @JavascriptInterface public void saveManagerSettings(String portValue, String profile, String tunnelId, boolean lanMode) {
