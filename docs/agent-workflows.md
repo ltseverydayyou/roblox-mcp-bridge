@@ -1,6 +1,12 @@
 # Agent workflows
 
-Version 2.6 adds explicit request routing, execution jobs, managed scripts, bounded waits, event watches and paginated results. Reload the current executor loader after rebuilding the bridge. Older connectors retain their original behavior; new tools require the new connector.
+Version 2.6 adds explicit request routing, execution jobs, managed scripts, bounded waits, event watches and paginated results. Reload the current executor loader after rebuilding the bridge. Client-side additions require a current connector.
+
+Call `get-tool-guide` with `topic` set to `connection`, `files`, `documentation`, or `screenshots` for a short list of the relevant MCP calls. Pass `{}` to list topics.
+
+## Check the bridge
+
+`get-bridge-status` reports the version, MCP transport, bridge role, uptime, and local connection count. It takes no arguments and works before a Roblox client connects. A secondary bridge returns `null` for the count because the primary tracks those connections.
 
 ## Select a client
 
@@ -9,6 +15,14 @@ Call `list-clients`, then reuse the full `clientId` and a unique stable `agentId
 Call `wait-for-ready` after connecting. `get-connector-state` reports the connector version, protocol version, supported tools, session and character readiness. Legacy connectors have no readiness handshake and are reported as legacy rather than assumed to support the new tools. After a disconnect, list and select the intended client again.
 
 Tool results include `structuredContent` with `data`, `requestId`, `isError`, and available client/session/place/job metadata. Prefer `data` over parsing the displayed Luau. Roblox values use descriptors such as `{ "type": "Vector3", "x": 1, "y": 2, "z": 3 }` and `{ "type": "Instance", "path": "Workspace.Part", "debugId": "...", "className": "Part" }`. Deep, cyclic or oversized values include truncation markers. Text output remains available for existing agents.
+
+## Review imported files
+
+Use `import-chatgpt-files` with the ChatGPT attachment object to stage a file. Pass its `structuredContent.data.files` entry’s `localPath` and `sha256` to `read-imported-file` with the desired `startLine` and `lineCount`. `nextLine` tells you where to continue. The reader supports staged `.lua`, `.luau`, and `.txt` files up to 2 MiB.
+
+## Find executor documentation
+
+`get-exploit-api` retrieves the public [executor documentation index](https://gitlab.com/ltseverydayyou/ltseverydayyou.gitlab.io/-/raw/main/scripts/executor-api-docs.json). Pass `executor` with a name or ID, or `{}` to list all sources. Each entry gives a documentation URL and identifies whether it describes an executor or a compatibility standard. The website JSON holds the provider list.
 
 ## Execute and inspect jobs
 

@@ -6,6 +6,7 @@ import registerListClients from "./impl/clients/list-clients.js";
 import registerExecute from "./impl/execution/execute.js";
 import registerExecuteFile from "./impl/execution/execute-file.js";
 import registerImportChatGptFiles from "./impl/files/import-chatgpt-files.js";
+import registerReadImportedFile from "./impl/files/read-imported-file.js";
 import registerExecuteChatGptLuau from "./impl/files/execute-chatgpt-luau.js";
 
 import registerGetScriptContent from "./impl/inspection/get-script-content.js";
@@ -27,12 +28,18 @@ import registerClickButton from "./impl/gui/click-button.js";
 
 import registerScreenshotWindow from "./impl/windows/screenshot-window.js";
 import registerListRobloxWindows from "./impl/windows/list-roblox-windows.js";
+import registerBridgeStatus from "./impl/server/bridge-status.js";
 import registerCheckForUpdates from "./impl/server/check-for-updates.js";
 import registerRobloxApiResources from "./impl/server/roblox-api-resources.js";
+import registerExecutorApi from "./impl/server/executor-api.js";
+import registerToolGuide from "./impl/server/tool-guide.js";
 
 export function registerAllTools(server: McpServer): void {
+  registerBridgeStatus(server);
   registerCheckForUpdates(server);
   registerRobloxApiResources(server);
+  registerExecutorApi(server);
+  registerToolGuide(server);
 
   registerSetActiveClient(server);
 
@@ -42,6 +49,7 @@ export function registerAllTools(server: McpServer): void {
   registerExecute(server);
   registerExecuteFile(server);
   registerImportChatGptFiles(server);
+  registerReadImportedFile(server);
   registerExecuteChatGptLuau(server);
 
   registerGetScriptContent(server);

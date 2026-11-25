@@ -20,21 +20,26 @@ const resultSchema = z.object({
   isError: z.boolean(),
 });
 
-export function registerBridgeTool<S extends z.ZodType>(server: McpServer, name: string, config: { inputSchema?: S; [key: string]: any }, handler: (input: z.infer<S>, extra: any) => any): void {
-  let schema: any = config.inputSchema ?? z.object({});
-  if (schema instanceof z.ZodObject) schema = schema.safeExtend(name === "set-active-client" ? { agentId: routes.agentId } : routes);
-  else if (schema instanceof z.ZodDiscriminatedUnion) schema = z.discriminatedUnion(schema.def.discriminator, schema.options.map((entry: any) => entry.safeExtend(routes)) as any);
+export function registerBridgeTool<S extends z.ZodType>(server: McpServer, name: string, config: { inputSchema?: S; hostOnly?: boolean; [key: string]: any }, handler: (input: z.infer<S>, extra: any) => any): void {
+  const { hostOnly, ...toolConfig } = config;
+  const host = hostOnly || hostTools.has(name);
+  const routesToClient = !host || name === "wait-for-ready";
+  let schema: any = toolConfig.inputSchema ?? z.object({});
+  if (!hostOnly) {
+    if (schema instanceof z.ZodObject) schema = schema.safeExtend(name === "set-active-client" ? { agentId: routes.agentId } : routes);
+    else if (schema instanceof z.ZodDiscriminatedUnion) schema = z.discriminatedUnion(schema.def.discriminator, schema.options.map((entry: any) => entry.safeExtend(routes)) as any);
+  }
   const mutates = mutableTools.has(name);
   server.registerTool(name, {
-    ...config,
+    ...toolConfig,
     inputSchema: schema,
     outputSchema: resultSchema,
     annotations: { readOnlyHint: !mutates, destructiveHint: mutates, idempotentHint: !mutates, openWorldHint: true, ...config.annotations },
   }, async (input: any, extra: any) => withRequestContext({ agentId: input.agentId ?? "default", signal: extra?.signal, useSavedRisk: true }, async () => {
-    const selected = input.clientId ?? (hostTools.has(name) && name !== "wait-for-ready" ? undefined : getActiveClientId());
-    const local = getInstanceRole() === "primary" && (!hostTools.has(name) || name === "wait-for-ready") ? resolveTargetClient(selected) : null;
+    const selected = hostOnly ? undefined : input.clientId ?? (routesToClient ? getActiveClientId() : undefined);
+    const local = getInstanceRole() === "primary" && routesToClient ? resolveTargetClient(selected) : null;
     const pinned = local?.clientId ?? selected;
-    if (!hostTools.has(name) && getInstanceRole() === "primary" && !local) {
+    if (!host && getInstanceRole() === "primary" && !local) {
       const text = selected ? "The requested client is disconnected. Call list-clients and choose an active client." : "No Roblox clients are connected.";
       return { content: [{ type: "text" as const, text }], structuredContent: { data: { code: "CLIENT_DISCONNECTED", message: text }, requestId: requestContext()!.requestId, isError: true }, isError: true };
     }

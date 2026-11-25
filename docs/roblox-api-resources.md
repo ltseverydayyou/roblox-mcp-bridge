@@ -3,7 +3,7 @@
 The bridge exposes two read-only MCP tools:
 
 - `get-roblox-api-resources` returns this curated source directory with filters.
-- `fetch-roblox-api-reference` downloads a public reference page/file from a strict allowlist. It never sends Roblox cookies, API keys, or other authentication.
+- `fetch-roblox-api-reference` retrieves public documentation from the allowlist. Set `query` to search the page for a case-insensitive phrase and `maxMatches` to limit the excerpts. Each match gives a line number in the returned text, and `structuredContent.data.url` gives the source URL. Omit `query` to read the page.
 
 ## Preferred order
 

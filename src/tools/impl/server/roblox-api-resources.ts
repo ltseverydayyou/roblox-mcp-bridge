@@ -1,7 +1,8 @@
 import { registerBridgeTool } from "../../register.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { toolTextResponse } from "../../factory.js";
+import { requestContext } from "../../../bridge/request-context.js";
+import { normalizeMaxOutputChars, toolTextResponse } from "../../factory.js";
 import { maxOutputCharsSchema } from "../../schemas.js";
 
 type ResourceCategory = "official" | "engine" | "cloud" | "luau" | "history" | "raw" | "community";
@@ -33,6 +34,14 @@ const RESOURCES: RobloxApiResource[] = [
     authority: "official",
     url: "https://create.roblox.com/docs/llms.txt",
     description: "Machine-friendly Creator Hub documentation index intended for agents/LLMs.",
+  },
+  {
+    id: "studio-mcp",
+    name: "Roblox Studio MCP tool reference",
+    categories: ["official"],
+    authority: "official",
+    url: "https://create.roblox.com/docs/studio/mcp",
+    description: "Tool catalog for the MCP server built into Roblox Studio.",
   },
   {
     id: "engine-api",
@@ -218,35 +227,58 @@ function validateReferenceUrl(value: string): URL {
   return url;
 }
 
-async function fetchAllowed(url: URL, timeoutMs: number): Promise<Response> {
+async function fetchAllowed(url: URL, signal: AbortSignal): Promise<{ url: URL; response: Response }> {
   let current = url;
   for (let redirects = 0; redirects <= 4; redirects += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
-    try {
-      response = await fetch(current, {
-        method: "GET",
-        redirect: "manual",
-        signal: controller.signal,
-        headers: {
-          Accept: "text/plain,text/markdown,application/json,text/html;q=0.9,*/*;q=0.5",
-          "User-Agent": "roblox-mcp-bridge-reference-fetcher/1.0",
-        },
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const response = await fetch(current, {
+      method: "GET",
+      redirect: "manual",
+      signal,
+      headers: {
+        Accept: "text/plain,text/markdown,application/json,text/html;q=0.9,*/*;q=0.5",
+        "User-Agent": "roblox-mcp-bridge-reference-fetcher/1.0",
+      },
+    });
 
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get("location");
+      await response.body?.cancel();
       if (!location) throw new Error(`Reference server returned HTTP ${response.status} without a redirect location.`);
       current = validateReferenceUrl(new URL(location, current).toString());
       continue;
     }
-    return response;
+    return { url: current, response };
   }
   throw new Error("Too many redirects while fetching Roblox reference URL.");
+}
+
+export async function readReferenceBody(response: Response, maxBytes: number): Promise<{ bytes: number; text: string }> {
+  const advertised = Number(response.headers.get("content-length"));
+  if (advertised > maxBytes) {
+    throw new Error(`Reference is ${advertised} bytes, above maxDownloadBytes=${maxBytes}. Request a smaller page.`);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) return { bytes: 0, text: "" };
+
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        throw new Error(`Reference exceeded maxDownloadBytes=${maxBytes} while downloading. Request a smaller page.`);
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+    return { bytes, text: parts.join("") };
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function decodeHtmlEntities(text: string): string {
@@ -277,6 +309,24 @@ function htmlToText(html: string): string {
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+function findReferenceMatches(text: string, query: string, limit: number, maxChars: number) {
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+  const matches: { line: number; excerpt: string }[] = [];
+  let chars = 0;
+
+  for (const [index, line] of text.split(/\r\n?|\n/).entries()) {
+    const column = line.search(pattern);
+    if (column < 0) continue;
+    const start = Math.max(0, column - 60);
+    const end = Math.min(line.length, column + query.length + 110);
+    const excerpt = `${start > 0 ? "…" : ""}${line.slice(start, end).trim()}${end < line.length ? "…" : ""}`;
+    chars += excerpt.length + String(index + 1).length + 8;
+    if (matches.length >= limit || chars > maxChars) return { matches, truncated: true };
+    matches.push({ line: index + 1, excerpt });
+  }
+  return { matches, truncated: false };
 }
 
 function formatResources(resources: RobloxApiResource[]): string {
@@ -340,9 +390,11 @@ export default function register(server: McpServer): void {
     {
       title: "Fetch Roblox API reference",
       description:
-        "Fetch a public page/file from the vetted Roblox API reference providers returned by get-roblox-api-resources. Supports Creator Hub/LLM indexes, robloxapi.github.io, MaximumADHD history/raw API dumps, Anaminus references, Luau docs and selected DevForum reference pages. Never sends authentication or cookies.",
+        "Fetch a public Roblox API reference page. Set query to return short matching excerpts with the source URL and line numbers. Use get-roblox-api-resources to find allowed documentation URLs.",
       inputSchema: z.object({
-        url: z.string().url().max(2000),
+        url: z.string().url().max(2000).describe("Public documentation URL from get-roblox-api-resources."),
+        query: z.string().trim().min(1).max(200).optional().describe("Case-insensitive text to find on the page, for example GetPropertyChangedSignal."),
+        maxMatches: z.number().int().min(1).max(20).optional().default(8).describe("Maximum matching lines when query is supplied."),
         timeoutMs: z.number().int().min(1000).max(20000).optional().default(10000),
         maxDownloadBytes: z.number().int().min(1024).max(8 * 1024 * 1024).optional().default(2 * 1024 * 1024),
         maxOutputChars: maxOutputCharsSchema,
@@ -354,51 +406,48 @@ export default function register(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async ({ url: rawUrl, timeoutMs, maxDownloadBytes, maxOutputChars }) => {
+    async ({ url: rawUrl, query, maxMatches, timeoutMs, maxDownloadBytes, maxOutputChars }) => {
+      const controller = new AbortController();
+      const requestSignal = requestContext()?.signal;
+      const cancel = () => controller.abort(requestSignal?.reason);
+      const timer = setTimeout(() => controller.abort(new Error(`Reference fetch timed out after ${timeoutMs} ms.`)), timeoutMs);
+      requestSignal?.addEventListener("abort", cancel, { once: true });
+      if (requestSignal?.aborted) cancel();
+
       try {
-        const url = validateReferenceUrl(rawUrl);
-        const response = await fetchAllowed(url, timeoutMs);
+        const { url, response } = await fetchAllowed(validateReferenceUrl(rawUrl), controller.signal);
         if (!response.ok) {
-          return toolTextResponse(`Failed to fetch ${url.toString()}: HTTP ${response.status} ${response.statusText}`, {}, true);
+          return toolTextResponse(`Failed to fetch ${url}: HTTP ${response.status} ${response.statusText}`, {}, true);
         }
 
-        const advertisedLength = Number(response.headers.get("content-length") ?? "0");
-        if (advertisedLength > maxDownloadBytes) {
-          return toolTextResponse(
-            `Reference is ${advertisedLength} bytes, above maxDownloadBytes=${maxDownloadBytes}. Increase maxDownloadBytes only if the larger source is necessary.`,
-            {},
-            true
-          );
-        }
-
-        const body = await response.arrayBuffer();
-        if (body.byteLength > maxDownloadBytes) {
-          return toolTextResponse(
-            `Reference download reached ${body.byteLength} bytes, above maxDownloadBytes=${maxDownloadBytes}.`,
-            {},
-            true
-          );
-        }
-
+        const { bytes, text } = await readReferenceBody(response, maxDownloadBytes);
         const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-        let text = new TextDecoder("utf-8", { fatal: false }).decode(body);
-        if (contentType.includes("text/html") || /<html\b/i.test(text.slice(0, 1000))) {
-          text = htmlToText(text);
+        const page = contentType.includes("text/html") || /<html\b/i.test(text.slice(0, 1000)) ? htmlToText(text) : text;
+        const header = `Source: ${url}\nContent-Type: ${contentType || "unknown"}\nDownloaded: ${bytes} bytes\n`;
+
+        if (query) {
+          const budget = Math.max(400, normalizeMaxOutputChars(maxOutputChars) - header.length - 110);
+          const { matches, truncated } = findReferenceMatches(page, query, maxMatches, budget);
+          const excerpts = matches.map(({ line, excerpt }) => `Line ${line}: ${excerpt}`).join("\n");
+          const message = excerpts || "No matching lines.";
+          const suffix = truncated ? "\nMore matches available. Use a narrower query or adjust the result limits." : "";
+          return {
+            ...toolTextResponse(header + message + suffix, { maxOutputChars }),
+            structuredContent: { data: { url: url.href, query, matches, truncated } },
+          };
         }
 
-        const header = [
-          `Source: ${url.toString()}`,
-          `Content-Type: ${contentType || "unknown"}`,
-          `Downloaded: ${body.byteLength} bytes`,
-          "",
-        ].join("\n");
-
-        return toolTextResponse(header + text, {
+        return toolTextResponse(header + page, {
           maxOutputChars,
-          truncationHint: "Fetch a narrower provider page (for example one class/enum/domain) instead of a large index or dump.",
+          truncationHint: "Fetch a narrower page or supply a query to find matching excerpts.",
         });
       } catch (error) {
-        return toolTextResponse(`Failed to fetch Roblox API reference: ${(error as Error).message || error}`, {}, true);
+        const failure = controller.signal.aborted ? controller.signal.reason : error;
+        return toolTextResponse(`Failed to fetch Roblox API reference: ${(failure as Error)?.message ?? String(failure)}`, {}, true);
+      } finally {
+        clearTimeout(timer);
+        requestSignal?.removeEventListener("abort", cancel);
+        controller.abort();
       }
     }
   );

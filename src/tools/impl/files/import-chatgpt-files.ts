@@ -38,7 +38,7 @@ export default function register(server: McpServer): void {
           staged.push(await stageOpenAIFile(file));
         }
 
-        return toolTextResponse(
+        const result = toolTextResponse(
           `Imported ${staged.length} ChatGPT ${staged.length === 1 ? "file" : "files"}:\n` +
             staged
               .map(
@@ -51,6 +51,7 @@ export default function register(server: McpServer): void {
               .join("\n"),
           { maxOutputChars }
         );
+        return { ...result, structuredContent: { data: { files: staged } } };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return toolTextResponse(`Failed to import ChatGPT file: ${message}`, {}, true);
