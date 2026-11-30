@@ -2516,6 +2516,10 @@ const explorerTree = $('explorerTree');
 const explorerDetails = $('explorerDetails');
 const explorerTreeFilter = $('explorerTreeFilter');
 const explorerPropFilter = $('explorerPropFilter');
+const explorerSuggestions = document.createElement('datalist');
+explorerSuggestions.id = 'explorerClassSuggestions';
+explorerTreeFilter.setAttribute('list',explorerSuggestions.id);
+explorerTreeFilter.after(explorerSuggestions);
 
 function explorerElement(tag, className, text = '') {
     const el = document.createElement(tag);
@@ -2524,8 +2528,8 @@ function explorerElement(tag, className, text = '') {
     return el;
 }
 
-function explorerButton(label, action) {
-    const btn = explorerElement('button', 'settings-test-btn', label);
+function explorerButton(label, action, className = 'settings-test-btn') {
+    const btn = explorerElement('button', className, label);
     btn.type = 'button';
     btn.addEventListener('click', action);
     return btn;
@@ -2535,12 +2539,22 @@ function explorerMessage(text) {
     return explorerElement('p', 'explorer-message', text);
 }
 
+function closeExplorerMenu() {
+    document.getElementById('explorerContextMenu')?.remove();
+}
+
 function resetExplorer() {
     if (explorer) {
         explorer.abort.abort();
         explorer.detailAbort?.abort();
+        explorer.searchAbort?.abort();
         clearTimeout(explorer.filterTimer);
+        clearTimeout(explorer.searchTimer);
+        explorer.suggestAbort?.abort();
+        clearTimeout(explorer.suggestTimer);
     }
+    closeExplorerMenu();
+    document.getElementById('explorerEditDialog')?.remove();
     explorer = null;
     explorerTree.replaceChildren();
     explorerDetails.replaceChildren(explorerMessage('Select an instance to read its properties.'));
@@ -2554,29 +2568,76 @@ function startExplorer() {
     if (!client || (explorer?.clientId === client.clientId && explorer.jobId === client.jobId)) return;
     resetExplorer();
     const root = createExplorerNode({ id: null, name: 'game', className: 'DataModel', hasChildren: true }, 0);
-    explorer = { clientId: client.clientId, jobId: client.jobId, abort: new AbortController(), root, selected: null };
-    explorerTree.append(root.el);
+    const tree = explorerElement('div', 'explorer-hierarchy');
+    const results = explorerElement('div', 'explorer-search-results');
+    results.hidden = true;
+    const pins = explorerElement('div', 'explorer-pins');
+    pins.hidden = true;
+    explorer = { clientId: client.clientId, jobId: client.jobId, abort: new AbortController(), root, tree, results, pins, pinned: new Map(), selected: null, clipboard: null, editing: false, selection: new Map() };
+    tree.append(root.el);
+    explorerTree.append(pins, tree, results);
     root.branch.hidden = false;
     root.expand.setAttribute('aria-expanded', 'true');
     void loadExplorerBranch(root);
 }
 
-async function fetchExplorer(state, operation, id, offset, limit, filter = '', signal = state.abort.signal) {
-    const query = new URLSearchParams({ clientId: state.clientId, jobId: state.jobId, operation, offset, limit, filter });
-    if (id) query.set('debugId', id);
-    const response = await fetch('/api/explorer?' + query, { signal });
-    if (!response.headers.get('content-type')?.includes('application/json')) {
-        throw new Error('Explorer needs the current bridge build.');
-    }
+async function explorerResponse(response) {
+    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Explorer needs the current bridge build.');
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Explorer request failed.');
+    if (data?._truncated) throw new Error('Explorer response exceeded its budget. Narrow the filter.');
     return data;
 }
 
-function createExplorerNode(info, depth) {
+async function fetchExplorer(state, operation, id, offset = 0, limit = 30, filter = '', signal = state.abort.signal) {
+    const query = new URLSearchParams({ clientId: state.clientId, jobId: state.jobId, operation, offset, limit, filter });
+    if (id) query.set('debugId', id);
+    return explorerResponse(await fetch('/api/explorer?' + query, { signal }));
+}
+
+function explorerClassIcon(name) {
+    if (name === 'DataModel') return '◈';
+    if (name === 'Workspace') return '◉';
+    if (name === 'Folder') return '▰';
+    if (name === 'Model') return '▦';
+    if (/Script$/.test(name)) return '▤';
+    if (/Part$|MeshPart|UnionOperation|Terrain/.test(name)) return '◇';
+    if (/Remote|Bindable/.test(name)) return '↔';
+    if (/Value$/.test(name)) return '≡';
+    if (/Gui|Frame|Button|Label/.test(name)) return '▣';
+    if (name === 'Camera') return '◉';
+    return '·';
+}
+
+function selectExplorerNode(node, keepFilter = false, event = null) {
+    const state = explorer;
+    if (!state) return;
+    const multi = event && (event.ctrlKey || event.metaKey || event.shiftKey) && node.id;
+    if (!multi) {
+        for (const old of state.selection.values()) old.row.classList.remove('selected');
+        state.selection.clear();
+        state.selected?.row.classList.remove('selected');
+    } else if (event.shiftKey && state.selected?.parent && state.selected.parent === node.parent) {
+        const siblings=node.parent.children;
+        const a=siblings.indexOf(state.selected),b=siblings.indexOf(node);
+        if(a>=0&&b>=0)for(const child of siblings.slice(Math.min(a,b),Math.max(a,b)+1)) {state.selection.set(child.id,child);child.row.classList.add('selected');}
+    } else if (state.selection.has(node.id) && state.selection.size>1) {
+        state.selection.delete(node.id);node.row.classList.remove('selected');
+        state.selected=Array.from(state.selection.values()).at(-1);
+        void loadExplorerProperties(state.selected);return;
+    }
+    state.selected = node;
+    if(node.id) state.selection.set(node.id,node);
+    node.row.classList.add('selected');
+    if (!keepFilter) explorerPropFilter.value = '';
+    explorerPropFilter.disabled = false;
+    void loadExplorerProperties(node);
+}
+
+function createExplorerNode(info, depth, parent = null) {
     const el = explorerElement('div', 'explorer-node');
     const row = explorerElement('div', 'explorer-row');
-    row.style.paddingInlineStart = Math.min(depth, 15) * 11 + 'px';
+    row.style.paddingInlineStart = Math.min(depth, 30) * 11 + 'px';
     const branch = explorerElement('div', 'explorer-branch');
     branch.hidden = true;
     const expand = explorerElement('button', 'explorer-expand');
@@ -2586,76 +2647,192 @@ function createExplorerNode(info, depth) {
     expand.setAttribute('aria-expanded', 'false');
     const select = explorerElement('button', 'explorer-select');
     select.type = 'button';
-    select.title = info.name + ' · ' + info.className;
-    select.append(explorerElement('span', 'explorer-node-name', info.name), explorerElement('span', 'explorer-class', info.className));
-    row.append(expand, select);
-    el.append(row, branch);
-    const node = { ...info, el, row, select, branch, expand, depth, children: [] };
+    select.title = info.path || info.name + ' · ' + info.className;
+    const icon = explorerElement('span', 'explorer-node-icon', explorerClassIcon(info.className));
+    icon.dataset.kind = info.className;
+    const label = explorerElement('span', 'explorer-node-name', info.name);
+    const type = explorerElement('span', 'explorer-class', info.className);
+    select.append(icon, label, type);
+    const more = explorerButton('⋯', event => { if (!explorer?.selection.has(node.id)) selectExplorerNode(node); showExplorerMenu(node, event.clientX, event.clientY); }, 'explorer-more');
+    more.setAttribute('aria-label', 'Actions for ' + info.name);
+    row.append(expand, select, more);
+    if (info.path && !parent) {
+        const path = explorerElement('div', 'explorer-search-path', info.path);
+        el.append(row, path, branch);
+    } else el.append(row, branch);
+    const node = { ...info, el, row, select, label, type, branch, expand, depth, parent, children: [], nextOffset: null, loaded: false };
     row.classList.toggle('selected', explorer?.selected?.id === info.id);
-    expand.addEventListener('click', () => {
-        branch.hidden = !branch.hidden;
-        expand.setAttribute('aria-expanded', String(!branch.hidden));
-        if (!branch.hidden && !node.loaded && !node.busy) void loadExplorerBranch(node);
+    expand.addEventListener('click', () => toggleExplorerNode(node));
+    select.addEventListener('click', event => selectExplorerNode(node,false,event));
+    select.addEventListener('dblclick', () => { if (!expand.disabled) toggleExplorerNode(node); });
+    row.addEventListener('contextmenu', event => {
+        event.preventDefault();
+        if (!explorer?.selection.has(node.id)) selectExplorerNode(node);
+        showExplorerMenu(node, event.clientX, event.clientY);
     });
-    select.addEventListener('click', () => {
-        explorer.selected?.row.classList.remove('selected');
-        explorer.selected = node;
-        row.classList.add('selected');
-        explorerPropFilter.value = '';
-        explorerPropFilter.disabled = false;
-        void loadExplorerProperties(node);
+    row.draggable = !!info.id && (parent?.depth !== 0 || !parent);
+    row.addEventListener('dragstart', event => {
+        if (!explorer || !node.id || !event.dataTransfer) return event.preventDefault();
+        explorer.drag = node;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', node.id);
+        row.classList.add('dragging');
+    });
+    row.addEventListener('dragend', () => { row.classList.remove('dragging'); if (explorer) explorer.drag = null; });
+    row.addEventListener('dragover', event => {
+        if (!explorer?.drag || explorer.drag === node || !node.id) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        row.classList.add('drop-target');
+    });
+    row.addEventListener('dragleave', () => row.classList.remove('drop-target'));
+    row.addEventListener('drop', event => {
+        row.classList.remove('drop-target');
+        const src = explorer?.drag;
+        if (!src || src === node || !node.id) return;
+        event.preventDefault();
+        if (confirm('Move "' + src.name + '" into "' + node.name + '"?')) void editExplorer(src, 'reparent', { targetId: node.id }, node);
     });
     return node;
+}
+
+function toggleExplorerNode(node, force) {
+    const open = force ?? node.branch.hidden;
+    node.branch.hidden = !open;
+    node.expand.setAttribute('aria-expanded', String(open));
+    if (open && !node.loaded && !node.busy) void loadExplorerBranch(node);
 }
 
 function explorerPager(offset, limit, data, go) {
     const pager = explorerElement('div', 'explorer-pager');
     pager.append(explorerElement('span', 'explorer-class', data.total
-        ? `${Math.min(offset + 1, data.total)}–${Math.min(offset + limit, data.total)} of ${data.total}`
+        ? `${Math.min(offset + 1, data.total)}–${Math.min(data.nextOffset ?? data.total, data.total)} of ${data.total}`
         : '0 results'));
     if (offset > 0) pager.append(explorerButton('Previous', () => go(Math.max(0, offset - limit))));
     if (Number.isInteger(data.nextOffset)) pager.append(explorerButton('Next', () => go(data.nextOffset)));
     return pager;
 }
 
-function filterExplorerTree() {
-    if (!explorer) return;
-    const query = explorerTreeFilter.value.trim().toLowerCase();
-    function visit(node) {
-        let hasMatch = node.name.toLowerCase().includes(query) || node.className.toLowerCase().includes(query);
-        for (const child of node.children) {
-            if (visit(child)) hasMatch = true;
-        }
-        node.el.hidden = node.depth !== 0 && !hasMatch;
-        return hasMatch;
-    }
-    visit(explorer.root);
+function updateExplorerNode(node, info) {
+    node.name = info.name;
+    node.className = info.className;
+    node.hasChildren = info.hasChildren;
+    node.childCount = info.childCount;
+    node.label.textContent = info.name;
+    node.type.textContent = info.className;
+    node.expand.disabled = !info.hasChildren && node.children.length === 0;
+    node.select.title = info.path || info.name + ' · ' + info.className;
 }
 
 async function loadExplorerBranch(node, offset = 0) {
     const state = explorer;
     if (!state || node.busy) return;
     node.busy = true;
-    node.children = [];
-    node.branch.replaceChildren(explorerMessage('Loading children…'));
+    node.branch.querySelector(':scope > .explorer-page-status')?.remove();
+    const footer = explorerElement('div', 'explorer-page-status');
+    footer.append(explorerMessage('Loading children…'));
+    node.branch.append(footer);
     const limit = dashboardPreferences.explorerPageSize;
     try {
         const data = await fetchExplorer(state, 'children', node.id, offset, limit);
         if (explorer !== state) return;
-        const entries = Array.isArray(data.entries) ? data.entries : [];
-        node.children = entries.filter(entry => entry?.id).map(entry => createExplorerNode(entry, node.depth + 1));
-        node.branch.replaceChildren(...node.children.map(child => child.el));
-        if (offset > 0 || Number.isInteger(data.nextOffset)) {
-            node.branch.append(explorerPager(offset, limit, data, page => loadExplorerBranch(node, page)));
-        } else if (node.children.length === 0) {
-            node.branch.append(explorerMessage('No children.'));
+        const entries = Array.isArray(data.entries) ? data.entries.filter(entry => entry?.id) : [];
+        const old = new Map(node.children.map(child => [child.id, child]));
+        const fresh = entries.map(entry => {
+            const child = old.get(entry.id);
+            if (child) { updateExplorerNode(child, entry); return child; }
+            return createExplorerNode(entry, node.depth + 1, node);
+        });
+        if (offset === 0) node.children = fresh;
+        else {
+            const seen = new Set(node.children.map(child => child.id));
+            node.children.push(...fresh.filter(child => !seen.has(child.id)));
         }
         node.loaded = true;
-        filterExplorerTree();
+        node.nextOffset = Number.isInteger(data.nextOffset) ? data.nextOffset : null;
+        node.branch.replaceChildren(...node.children.map(child => child.el));
+        if (state.selected && old.has(state.selected.id) && !node.children.includes(state.selected)) {
+            const replacement = node.children.find(child => child.id === state.selected.id);
+            if (replacement) state.selected = replacement;
+        }
+        if (node.nextOffset !== null) {
+            const controls = explorerElement('div', 'explorer-page-status explorer-pager');
+            controls.append(explorerElement('span', 'explorer-class', node.children.length + ' / ' + data.total),
+                explorerButton('Load more', () => loadExplorerBranch(node, node.nextOffset)));
+            node.branch.append(controls);
+        } else if (node.children.length === 0) node.branch.append(explorerMessage('No children.'));
+        else if (node.children.length < data.total) node.branch.append(explorerMessage('Some children are unavailable to this client.'));
+        node.expand.disabled = data.total === 0 && node.depth !== 0;
+        if (data.total <= 100 && node.nextOffset !== null && !node.branch.hidden) {
+            const next=node.nextOffset;
+            setTimeout(()=>{if(explorer===state&&!node.busy&&!node.branch.hidden&&node.nextOffset===next)void loadExplorerBranch(node,next);},0);
+        }
+        return true;
     } catch (error) {
-        if (explorer === state) node.branch.replaceChildren(explorerMessage(error.message), explorerButton('Retry', () => loadExplorerBranch(node, offset)));
-    } finally {
-        node.busy = false;
+        if (explorer === state && !state.abort.signal.aborted) {
+            footer.replaceChildren(explorerMessage(error.message), explorerButton('Retry', () => loadExplorerBranch(node, offset)));
+        }
+        return false;
+    } finally { node.busy = false; }
+}
+
+async function refreshExplorerBranch(node) {
+    const state=explorer;
+    const count=node.children.length;
+    if(!await loadExplorerBranch(node))return;
+    while(explorer===state&&node.nextOffset!==null&&node.children.length<count){
+        const next=node.nextOffset;
+        if(!await loadExplorerBranch(node,next)||node.nextOffset===next)break;
+    }
+}
+
+function searchExplorer() {
+    const state = explorer;
+    if (!state) return;
+    state.searchAbort?.abort();
+    clearTimeout(state.searchTimer);
+    const query = explorerTreeFilter.value.trim();
+    updateExplorerSuggestions(state,query);
+    state.tree.hidden = !!query;
+    state.results.hidden = !query;
+    if (!query) { state.results.replaceChildren(); return; }
+    state.results.replaceChildren(explorerMessage('Searching the live hierarchy…'));
+    const abort = new AbortController();
+    state.searchAbort = abort;
+    state.searchTimer = setTimeout(() => loadExplorerSearch(state, query, 0, abort.signal), 450);
+}
+
+function updateExplorerSuggestions(state,query) {
+    state.suggestAbort?.abort();clearTimeout(state.suggestTimer);
+    explorerSuggestions.replaceChildren();
+    const match=query.match(/^(is|class):\s*(.*)$/i);
+    if(!match||!match[2])return;
+    const abort=new AbortController();state.suggestAbort=abort;
+    state.suggestTimer=setTimeout(async()=>{
+        try {
+            const data=await fetchExplorer(state,'classes',null,0,20,match[2],abort.signal);
+            if(explorer!==state||abort.signal.aborted)return;
+            for(const item of Array.isArray(data.entries)?data.entries:[])if(item?.name){const option=document.createElement('option');option.value=match[1]+':'+item.name;explorerSuggestions.append(option);}
+        }catch{}
+    },160);
+}
+
+async function loadExplorerSearch(state, query, offset, signal) {
+    try {
+        const data = await fetchExplorer(state, 'search', null, offset, 15, query, signal);
+        if (explorer !== state || signal.aborted) return;
+        const entries = Array.isArray(data.entries) ? data.entries.filter(entry => entry?.id) : [];
+        if (offset === 0) state.results.replaceChildren(explorerMessage(data.total + ' matching instances'));
+        state.results.querySelector(':scope > .explorer-page-status')?.remove();
+        for (const info of entries) state.results.append(createExplorerNode(info, 0).el);
+        if (Number.isInteger(data.nextOffset)) {
+            const footer = explorerElement('div', 'explorer-page-status explorer-pager');
+            footer.append(explorerButton('Load more results', () => loadExplorerSearch(state, query, data.nextOffset, signal)));
+            state.results.append(footer);
+        }
+        if (!data.total) state.results.append(explorerMessage('No matching instances.'));
+    } catch (error) {
+        if (!signal.aborted && explorer === state) state.results.replaceChildren(explorerMessage(error.message));
     }
 }
 
@@ -2669,22 +2846,247 @@ function explorerValue(row) {
     if (val.type === 'Color3') return 'rgb(' + [val.r, val.g, val.b].map(value => Math.round(value * 255)).join(', ') + ')';
     if (val.type === 'Vector2' || val.type === 'Vector3') return [val.x, val.y, val.z].filter(value => value !== undefined).join(', ');
     if (val.type === 'CFrame' && Array.isArray(val.components)) return val.components.join(', ');
+    if (val.type === 'UDim') return [val.scale, val.offset].join(', ');
+    if (val.type === 'UDim2') return [val.x.scale, val.x.offset, val.y.scale, val.y.offset].join(', ');
+    if (val.type === 'NumberRange') return [val.min, val.max].join(', ');
+    if (val.type === 'Rect') return [val.min.x, val.min.y, val.max.x, val.max.y].join(', ');
+    if (val.type === 'BrickColor') return val.name + ' (' + val.number + ')';
+    if (typeof val.value === 'string') return val.value;
     return JSON.stringify(val);
 }
 
-function explorerTable(title, rows) {
+function explorerEditValue(row) {
+    const val = row.value;
+    if (row.kind === 'string') return val ?? '';
+    if (row.kind === 'nil') return '';
+    if (row.kind === 'Instance') return val?.debugId || '';
+    if (row.kind === 'Color3') return [val.r, val.g, val.b].map(n => Math.round(n * 255)).join(', ');
+    if (row.kind === 'BrickColor') return String(val.number);
+    return explorerValue(row);
+}
+
+const explorerKinds = ['string','boolean','number','Vector2','Vector3','Color3','CFrame','UDim','UDim2','BrickColor','NumberRange','Rect','NumberSequence','ColorSequence','PhysicalProperties','Font','Ray','Vector2int16','Vector3int16','EnumItem','Instance','nil'];
+const explorerAttributeKinds = explorerKinds.filter(k => !['Instance','EnumItem','nil','Ray','PhysicalProperties','Vector2int16','Vector3int16'].includes(k));
+const explorerHints = { boolean:'true or false', Color3:'RGB: 0–255, separated by commas', Vector2:'X, Y', Vector3:'X, Y, Z', CFrame:'12 components: position and rotation matrix', UDim:'Scale, offset', UDim2:'X scale, X offset, Y scale, Y offset', BrickColor:'BrickColor numeric ID', NumberRange:'Minimum, maximum', Rect:'Min X, Min Y, Max X, Max Y', NumberSequence:'time, value, envelope; time, value, envelope', ColorSequence:'time, red, green, blue; time, red, green, blue', PhysicalProperties:'Density, friction, elasticity, friction weight, elasticity weight', Font:'Family URI, FontWeight, FontStyle', Ray:'Origin X, Y, Z, direction X, Y, Z', Vector2int16:'X, Y', Vector3int16:'X, Y, Z', EnumItem:'Enum.Type.Item', Instance:'Instance DebugId; empty for nil', nil:'Clear the reference' };
+
+function explorerDialog(title, fields, action) {
+    closeExplorerMenu();
+    document.getElementById('explorerEditDialog')?.remove();
+    const dialog = explorerElement('dialog', 'explorer-dialog');
+    dialog.id = 'explorerEditDialog';
+    const form = explorerElement('form', 'explorer-dialog-form');
+    form.append(explorerElement('h3', '', title));
+    const controls = {};
+    for (const field of fields) {
+        const wrap = explorerElement('label', 'explorer-field');
+        wrap.append(explorerElement('span', '', field.label));
+        let input;
+        if (field.options) {
+            input = explorerElement('select', '');
+            for (const item of field.options) {
+                const option = explorerElement('option', '', item);
+                option.value = item;
+                input.append(option);
+            }
+        } else {
+            input = explorerElement(field.multiline ? 'textarea' : 'input', '');
+            if (!field.multiline) input.type = 'text';
+            if (field.maxLength) input.maxLength = field.maxLength;
+            if (field.classes) {
+                const list=document.createElement('datalist');list.id='explorerInsertClasses';form.append(list);input.setAttribute('list',list.id);
+                let timer,abort;
+                const fill=()=>{clearTimeout(timer);abort?.abort();const state=explorer;if(!state)return;abort=new AbortController();const signal=abort.signal;timer=setTimeout(async()=>{try{const data=await fetchExplorer(state,'classes',null,0,50,input.value,signal);if(signal.aborted||!dialog.isConnected)return;list.replaceChildren();for(const cls of Array.isArray(data.entries)?data.entries:[])if(cls?.creatable&&!['Script','LocalScript','ModuleScript'].includes(cls.name)){const opt=document.createElement('option');opt.value=cls.name;list.append(opt);}}catch{}},160);};
+                input.addEventListener('input',fill);dialog.addEventListener('close',()=>{clearTimeout(timer);abort?.abort();},{once:true});fill();
+            }
+            if (field.placeholder) input.placeholder = field.placeholder;
+        }
+        input.value = field.value ?? '';
+        input.required = !!field.required;
+        wrap.append(input);
+        if(field.color){
+            const color=explorerElement('input','explorer-color-picker');color.type='color';
+            const sync=()=>{const rgb=input.value.split(',').map(Number);if(rgb.length===3&&rgb.every(n=>Number.isFinite(n)&&n>=0&&n<=255))color.value='#'+rgb.map(n=>Math.round(n).toString(16).padStart(2,'0')).join('');};
+            color.addEventListener('input',()=>{input.value=[1,3,5].map(i=>parseInt(color.value.slice(i,i+2),16)).join(', ');});
+            input.addEventListener('input',sync);sync();wrap.append(color);
+        }
+        controls[field.key] = input;
+        form.append(wrap);
+    }
+    const error = explorerElement('div', 'explorer-dialog-error');
+    const buttons = explorerElement('div', 'explorer-pager');
+    const cancel = explorerButton('Cancel', () => dialog.close());
+    const apply = explorerElement('button', 'settings-test-btn', 'Apply');
+    apply.type = 'submit';
+    buttons.append(cancel, apply);
+    form.append(error, buttons);
+    dialog.append(form);
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), { once:true });
+    const kind = controls.kind;
+    const updateHint = () => { if (controls.value && kind) controls.value.placeholder = explorerHints[kind.value] || ''; };
+    kind?.addEventListener('change', updateHint);
+    updateHint();
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        apply.disabled = true;
+        cancel.disabled = true;
+        error.textContent = '';
+        try {
+            const values = Object.fromEntries(Object.entries(controls).map(([k, v]) => [k, v.value]));
+            await action(values);
+            dialog.close();
+        } catch (err) { error.textContent = err.message; }
+        finally { apply.disabled = false; cancel.disabled = false; }
+    });
+    dialog.showModal();
+    Object.values(controls)[0]?.focus();
+}
+
+async function editExplorer(node, operation, fields = {}, target = null, throwError = false) {
+    const state = explorer;
+    if (!state || !node.id || state.editing) {
+        if (throwError) throw new Error('Another Explorer edit is in progress.');
+        return;
+    }
+    state.editing = true;
+    closeExplorerMenu();
+    try {
+        const result = await explorerResponse(await fetch('/api/explorer', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({clientId:state.clientId,jobId:state.jobId,debugId:node.id,operation,confirmed:true,...fields}),
+            signal:state.abort.signal
+        }));
+        if (explorer !== state) return;
+        if (!result.ok) throw new Error('The connector did not confirm the edit.');
+        if (result.entry?.id === node.id) updateExplorerNode(node,result.entry);
+        const structure = ['reparent','clone','create','destroy','clearChildren','group','ungroup'].includes(operation);
+        if (structure) {
+            const parents = new Set();
+            if (node.parent) parents.add(node.parent);
+            if (operation === 'create' || operation === 'clearChildren') parents.add(node);
+            if (target) parents.add(target);
+            for (const parent of parents) {
+                parent.expand.disabled = false;
+                await refreshExplorerBranch(parent);
+                if (parent === target || operation === 'create') toggleExplorerNode(parent,true);
+            }
+            if (operation === 'destroy' || operation === 'ungroup') {
+                node.el.remove();
+                state.pinned.delete(node.id);
+                state.selection.delete(node.id);
+                renderExplorerPins(state);
+                if (state.selected === node) {
+                    if (node.parent) selectExplorerNode(node.parent);
+                    else { state.selected = null; explorerDetails.replaceChildren(explorerMessage('Instance deleted.')); }
+                }
+            } else if (state.selected === node) {
+                void loadExplorerProperties(node);
+            }
+        } else {
+            if(operation==='rename'&&node.parent) await refreshExplorerBranch(node.parent);
+            if(state.selected===node) void loadExplorerProperties(node);
+        }
+        if (!state.results.hidden) searchExplorer();
+        return result;
+    } catch (error) {
+        if (throwError) throw error;
+        if (explorer === state) showExplorerNotice(error.message, true);
+    } finally { state.editing = false; }
+}
+
+function showExplorerNotice(message, error = false) {
+    const old = explorerDetails.querySelector('.explorer-notice');
+    old?.remove();
+    const el = explorerElement('div', 'explorer-notice' + (error ? ' error' : ''), message);
+    explorerDetails.prepend(el);
+}
+
+function editExplorerValue(node, row, attribute = false) {
+    const kind = row.kind === 'nil' ? 'Instance' : row.kind;
+    explorerDialog((attribute ? 'Edit attribute: ' : 'Edit property: ') + row.name, [
+        {key:'kind',label:'Type',options:[kind],value:kind},
+        {key:'value',label:'Value',value:explorerEditValue(row),multiline:['string','NumberSequence','ColorSequence'].includes(kind),options:kind==='boolean'?['true','false']:undefined,color:kind==='Color3',maxLength:4096}
+    ], values => editExplorer(node, attribute ? 'attribute' : 'property', {name:row.name,kind:values.kind,value:values.value}, null, true));
+}
+
+function explorerTable(title, rows, node, editable, attribute = false) {
     const section = explorerElement('section', 'explorer-values');
     section.append(explorerElement('h4', '', title));
-    const list = explorerElement('dl', 'explorer-value-list');
+    const groups = new Map();
     for (const row of Array.isArray(rows) ? rows : []) {
         if (!row?.name) continue;
-        const name = explorerElement('dt', '', row.name);
-        name.title = row.kind;
-        const val = explorerElement('dd', '', explorerValue(row));
-        list.append(name, val);
+        const category = attribute ? '' : row.category || 'Properties';
+        if (!groups.has(category)) groups.set(category, []);
+        groups.get(category).push(row);
     }
-    section.append(list.children.length ? list : explorerMessage('No matching entries.'));
+    for (const [category, entries] of groups) {
+        const group = explorerElement('details', 'explorer-category');
+        group.open = true;
+        if (category) group.append(explorerElement('summary','',category));
+        const list = explorerElement('dl', 'explorer-value-list');
+        for (const row of entries) {
+            const name = explorerElement('dt', '', row.name);
+            name.title = row.kind;
+            const val = explorerElement('dd', '', explorerValue(row));
+            if (editable && row.writable === true && !row.truncated) {
+                val.classList.add('explorer-editable');
+                val.tabIndex = 0;
+                val.setAttribute('role','button');
+                val.title = 'Double-click to edit ' + row.name;
+                val.addEventListener('dblclick', () => editExplorerValue(node,row,attribute));
+                val.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); editExplorerValue(node,row,attribute); } });
+                val.append(explorerButton('✎',event => { event.stopPropagation(); editExplorerValue(node,row,attribute); },'explorer-inline-action'));
+                if(!attribute&&['Instance','nil'].includes(row.kind)&&row.name!=='Parent'){
+                    val.addEventListener('dragover',event=>{if(explorer?.drag?.id){event.preventDefault();val.classList.add('drop-target');}});
+                    val.addEventListener('dragleave',()=>val.classList.remove('drop-target'));
+                    val.addEventListener('drop',event=>{val.classList.remove('drop-target');const target=explorer?.drag;if(target?.id){event.preventDefault();if(confirm('Set '+row.name+' to '+target.name+'?'))void editExplorer(node,'property',{name:row.name,kind:'Instance',value:target.id});}});
+                }
+            }
+            if (editable && attribute) val.append(explorerButton('×', () => {
+                if (confirm('Remove attribute "' + row.name + '"?')) void editExplorer(node,'removeAttribute',{name:row.name});
+            },'explorer-inline-action'));
+            list.append(name, val);
+        }
+        if (category) { group.append(list); section.append(group); }
+        else section.append(list);
+    }
+    if (!groups.size) section.append(explorerMessage('No matching entries.'));
     return section;
+}
+
+async function loadExplorerSection(state,node,section,op,offset,filter,signal,editable) {
+    const limit = op === 'tags' ? 50 : 10;
+    try {
+        const data = await fetchExplorer(state,op,node.id,offset,limit,filter,signal);
+        if (explorer !== state || state.selected !== node || signal.aborted) return;
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        const title = op === 'attributes' ? 'Attributes' : 'Tags';
+        const head = explorerElement('div','explorer-section-head');
+        head.append(explorerElement('h4','',title + ' (' + data.total + ')'));
+        if (editable) head.append(explorerButton(op === 'attributes' ? '+ Attribute' : '+ Tag', () => {
+            if (op === 'attributes') explorerDialog('Add attribute', [
+                {key:'name',label:'Name',required:true,maxLength:100},
+                {key:'kind',label:'Type',options:explorerAttributeKinds,value:'string'},
+                {key:'value',label:'Value',maxLength:4096}
+            ], v => editExplorer(node,'attribute',v,null,true));
+            else explorerDialog('Add CollectionService tag',[{key:'name',label:'Tag',required:true,maxLength:100}], v => editExplorer(node,'addTag',v,null,true));
+        }));
+        section.replaceChildren(head);
+        if (op === 'attributes') section.append(explorerTable('',entries,node,editable,true));
+        else {
+            const tags = explorerElement('div','explorer-tags');
+            for (const tag of entries) if (typeof tag === 'string') {
+                const chip = explorerElement('span','',tag);
+                if (editable) chip.append(explorerButton('×', () => { if (confirm('Remove tag "' + tag + '"?')) void editExplorer(node,'removeTag',{name:tag}); },'explorer-inline-action'));
+                tags.append(chip);
+            }
+            section.append(tags);
+            if (!entries.length) section.append(explorerMessage('No matching tags.'));
+        }
+        if (offset > 0 || Number.isInteger(data.nextOffset)) section.append(explorerPager(offset,limit,data,page => loadExplorerSection(state,node,section,op,page,filter,signal,editable)));
+    } catch (error) {
+        if (!signal.aborted && explorer === state && state.selected === node) section.replaceChildren(explorerMessage(error.message),explorerButton('Retry',()=>loadExplorerSection(state,node,section,op,offset,filter,signal,editable)));
+    }
 }
 
 async function loadExplorerProperties(node, offset = 0) {
@@ -2694,57 +3096,245 @@ async function loadExplorerProperties(node, offset = 0) {
     const abort = new AbortController();
     state.detailAbort = abort;
     explorerDetails.replaceChildren(explorerMessage('Reading properties…'));
-    const limit = 30;
+    const limit = 10;
+    const filter = explorerPropFilter.value.trim();
     try {
-        const data = await fetchExplorer(state, 'properties', node.id, offset, limit, explorerPropFilter.value.trim(), abort.signal);
+        const data = await fetchExplorer(state, 'properties', node.id, offset, limit, filter, abort.signal);
         if (abort.signal.aborted || explorer !== state || state.selected !== node) return;
+        node.path = data.path;
+        node.debugId = data.debugId;
+        node.editable = data.editable === true;
+        node.structural = data.structural === true;
+        node.row.draggable=node.structural;
         const summary = explorerElement('div', 'explorer-summary');
-        summary.append(
-            explorerElement('strong', '', data.name),
-            explorerElement('span', 'explorer-class', data.className + ' · ' + data.debugId),
-            explorerElement('code', '', data.path)
-        );
+        summary.append(explorerElement('strong', '', data.name), explorerElement('span', 'explorer-class', data.className + ' · ' + data.debugId), explorerElement('code', '', data.path));
         const actions = explorerElement('div', 'explorer-pager');
-        actions.append(
-            explorerButton('Copy path', () => copyText(data.path, 'Instance path')),
-            explorerButton('Refresh values', () => loadExplorerProperties(node, offset))
-        );
+        actions.append(explorerButton('Copy path', () => copyText(data.expression || data.path, 'Instance path')),
+            explorerButton('Copy ID', () => copyText(data.debugId, 'DebugId')),
+            explorerButton('Refresh values', () => loadExplorerProperties(node, offset)));
+        if (node.id) actions.append(explorerButton('Actions', event => showExplorerMenu(node,event.clientX,event.clientY)));
         summary.append(actions);
-        explorerDetails.replaceChildren(summary, explorerTable(data.reflected ? 'Properties' : 'Common properties', data.properties));
-        if (offset > 0 || Number.isInteger(data.nextOffset)) {
-            explorerDetails.append(explorerPager(offset, limit, data, page => loadExplorerProperties(node, page)));
-        }
-        if (offset === 0) {
-            if (data.attributeCount && Array.isArray(data.attributes)) {
-                explorerDetails.append(explorerTable('Attributes (' + data.attributes.length + ' of ' + data.attributeCount + ')', data.attributes));
+        explorerDetails.replaceChildren(summary, explorerTable(data.reflected ? 'Properties' : 'Common properties', data.properties,node,node.editable));
+        if (offset > 0 || Number.isInteger(data.nextOffset)) explorerDetails.append(explorerPager(offset, limit, data, page => loadExplorerProperties(node, page)));
+        if (data.sections) {
+            for (const op of ['attributes','tags']) {
+                const section = explorerElement('section','explorer-values explorer-extra-section');
+                section.append(explorerMessage('Loading ' + op + '…'));
+                explorerDetails.append(section);
+                void loadExplorerSection(state,node,section,op,0,filter,abort.signal,node.editable);
             }
-            if (data.tagCount && Array.isArray(data.tags)) {
-                const tags = explorerElement('section', 'explorer-values');
-                tags.append(explorerElement('h4', '', 'Tags (' + data.tags.length + ' of ' + data.tagCount + ')'));
-                const items = explorerElement('div', 'explorer-tags');
-                for (const tag of data.tags) if (typeof tag === 'string') items.append(explorerElement('span', '', tag));
-                tags.append(items);
-                explorerDetails.append(tags);
-            }
+        } else {
+            explorerDetails.append(explorerMessage('Reload the current connector to enable editing and complete attributes/tags.'));
+            if (data.attributeCount) explorerDetails.append(explorerTable('Attributes (' + data.attributeCount + ')', data.attributes,node,false,true));
+            if (data.tagCount) explorerDetails.append(explorerMessage('Tags: ' + (Array.isArray(data.tags) ? data.tags.join(', ') : 'Unavailable')));
         }
         explorerDetails.scrollTop = 0;
     } catch (error) {
-        if (!abort.signal.aborted && explorer === state && state.selected === node) {
-            explorerDetails.replaceChildren(explorerMessage(error.message), explorerButton('Retry', () => loadExplorerProperties(node, offset)));
-        }
+        if (!abort.signal.aborted && explorer === state && state.selected === node) explorerDetails.replaceChildren(explorerMessage(error.message), explorerButton('Retry', () => loadExplorerProperties(node, offset)));
     }
 }
 
+function renameExplorer(node) {
+    explorerDialog('Rename instance',[{key:'name',label:'Name',value:node.name,required:true,maxLength:256}],v=>editExplorer(node,'rename',v,null,true));
+}
+
+function insertExplorer(node) {
+    explorerDialog('Insert object',[{key:'name',label:'Roblox class name',value:'Folder',required:true,maxLength:100,classes:true}],v=>editExplorer(node,'create',v,node,true));
+}
+
+function renderExplorerPins(state) {
+    state.pins.replaceChildren();
+    state.pins.hidden = !state.pinned.size;
+    if (!state.pinned.size) return;
+    state.pins.append(explorerElement('div','explorer-pin-head','Pinned instances'));
+    for (const node of state.pinned.values()) {
+        const row = explorerElement('div','explorer-pin-row');
+        row.append(explorerButton(node.name,()=>selectExplorerNode(node),'explorer-pin-link'),explorerButton('×',()=>{state.pinned.delete(node.id);renderExplorerPins(state);},'explorer-inline-action'));
+        state.pins.append(row);
+    }
+}
+
+async function revealExplorer(node, parentOnly = false) {
+    const state = explorer;
+    if (!state || !node.id) return;
+    try {
+        const data = await fetchExplorer(state,'ancestors',node.id,0,50);
+        if (state !== explorer) return;
+        const path = Array.isArray(data.entries) ? data.entries : [];
+        if (parentOnly) path.pop();
+        explorerTreeFilter.value = '';
+        searchExplorer();
+        let cur = state.root;
+        for (const item of path) {
+            toggleExplorerNode(cur,true);
+            if (!cur.loaded && !cur.busy) await loadExplorerBranch(cur);
+            while (cur.busy && state === explorer) await new Promise(resolve=>setTimeout(resolve,30));
+            let next = cur.children.find(child=>child.id===item.id);
+            while (!next && cur.nextOffset !== null && state === explorer) {
+                const offset=cur.nextOffset;
+                if (!await loadExplorerBranch(cur,offset) || cur.nextOffset===offset) break;
+                next=cur.children.find(child=>child.id===item.id);
+            }
+            if (!next) throw new Error('The instance moved while revealing its path.');
+            cur=next;
+        }
+        if (state===explorer) { selectExplorerNode(cur);cur.row.scrollIntoView({block:'nearest'}); }
+    } catch (err) { if (state===explorer) showExplorerNotice(err.message,true); }
+}
+
+async function loadAllExplorerChildren(node) {
+    const state=explorer;
+    if(!state)return;
+    node.branch.hidden=false;node.expand.setAttribute('aria-expanded','true');
+    if(!node.loaded&&!node.busy)await loadExplorerBranch(node);
+    while(node.busy&&explorer===state)await new Promise(r=>setTimeout(r,25));
+    const start=node.children.length;
+    while(explorer===state&&node.nextOffset!==null&&node.children.length-start<5000){
+        const next=node.nextOffset;
+        if(!await loadExplorerBranch(node,next)||node.nextOffset===next)break;
+    }
+    if(explorer===state&&node.nextOffset!==null)showExplorerNotice('Loaded another 5,000 children. Continue with Load more.');
+}
+
+async function expandExplorer(node) {
+    const state=explorer;
+    let count=0;
+    const queue=[node];
+    while (queue.length && explorer===state && count<100) {
+        const cur=queue.shift();
+        if (!cur.hasChildren) continue;
+        cur.branch.hidden=false;
+        cur.expand.setAttribute('aria-expanded','true');
+        if (!cur.loaded) await loadExplorerBranch(cur);
+        count++;
+        queue.push(...cur.children);
+    }
+    if (queue.length && explorer===state) showExplorerNotice('Expanded 100 branches; use Load more or expand another branch.');
+}
+
+function collapseExplorer(node) {
+    for (const child of node.children) collapseExplorer(child);
+    toggleExplorerNode(node,false);
+}
+
+function showExplorerMenu(node,x,y) {
+    closeExplorerMenu();
+    const state=explorer;
+    if (!state) return;
+    const menu=explorerElement('div','explorer-menu');
+    menu.id='explorerContextMenu';
+    menu.setAttribute('role','menu');
+    const add=(name,shortcut,action,disabled=false)=>{
+        const btn=explorerElement('button','explorer-menu-item');
+        btn.type='button';btn.disabled=disabled;
+        btn.append(explorerElement('span','',name),explorerElement('kbd','',shortcut || ''));
+        btn.addEventListener('click',()=>{closeExplorerMenu();action();});
+        menu.append(btn);
+    };
+    const sep=()=>menu.append(explorerElement('div','explorer-menu-sep'));
+    const locked=!node.id || node.parent?.depth===0 || node.structural===false || ['Terrain','Player'].includes(node.className);
+    add('Cut','Ctrl+X',()=>{state.clipboard={node,mode:'cut'};showExplorerNotice('Cut: '+node.name);},locked);
+    add('Copy instance','Ctrl+C',()=>{state.clipboard={node,mode:'copy'};showExplorerNotice('Copied: '+node.name);},!node.id);
+    add('Paste into','Ctrl+V',()=>pasteExplorer(node),!state.clipboard||!node.id);
+    add('Duplicate','Ctrl+D',()=>duplicateExplorer(node),locked);
+    sep();
+    add('Rename','F2',()=>renameExplorer(node),locked);
+    add('Delete','Del',()=>deleteExplorer(node,false),locked);
+    add('Delete children','Shift+Del',()=>deleteExplorer(node,true),locked||!node.hasChildren);
+    add('Insert object','',()=>insertExplorer(node),!node.id);
+    add('Group selection','Ctrl+G',()=>groupExplorer(node),locked);
+    add('Ungroup','Ctrl+U',()=>ungroupExplorer(node),locked||!['Folder','Model'].includes(node.className));
+    add('Select children','',()=>selectExplorerChildren(node),!node.hasChildren);
+    sep();
+    add('Jump to parent','',()=>revealExplorer(node,true),!node.id);
+    add('Reveal in tree','',()=>revealExplorer(node),!node.id);
+    add(state.pinned.has(node.id)?'Unpin':'Pin','',()=>{if(state.pinned.has(node.id))state.pinned.delete(node.id);else state.pinned.set(node.id,node);renderExplorerPins(state);},!node.id);
+    add('Load all direct children','',()=>loadAllExplorerChildren(node),!node.hasChildren);
+    add('Expand loaded subtree','',()=>expandExplorer(node),!node.hasChildren);
+    add('Collapse subtree','',()=>collapseExplorer(node));
+    sep();
+    add('Copy path','',async()=>{try{const data=await fetchExplorer(state,'properties',node.id,0,1);copyText(data.expression||data.path,'Instance path');}catch(e){showExplorerNotice(e.message,true);}});
+    add('Copy DebugId','',()=>copyText(node.id||node.debugId,'DebugId'),!node.id&&!node.debugId);
+    add('Roblox API reference','',()=>window.open('https://create.roblox.com/docs/reference/engine/classes/'+encodeURIComponent(node.className),'_blank','noopener'));
+    document.body.append(menu);
+    const rect=menu.getBoundingClientRect();
+    menu.style.left=Math.max(4,Math.min(x,innerWidth-rect.width-8))+'px';
+    menu.style.top=Math.max(4,Math.min(y,innerHeight-rect.height-8))+'px';
+}
+
+async function selectExplorerChildren(node) {
+    const state=explorer;if(!state)return;
+    toggleExplorerNode(node,true);
+    if(!node.loaded&&!node.busy)await loadExplorerBranch(node);
+    while(node.busy&&explorer===state)await new Promise(r=>setTimeout(r,25));
+    if(explorer!==state||!node.children.length)return;
+    selectExplorerNode(node.children[0]);
+    for(const child of node.children){state.selection.set(child.id,child);child.row.classList.add('selected');}
+    showExplorerNotice('Selected '+node.children.length+' loaded children'+(node.nextOffset!==null?' (load remaining pages to select more).':'.'));
+}
+
+function groupExplorer(node) {
+    const state=explorer;if(!state||!node.id)return;
+    const nodes=state.selection.has(node.id)?Array.from(state.selection.values()):[node];
+    if(nodes.length>50){showExplorerNotice('Group up to 50 instances at a time.',true);return;}
+    if(nodes.some(item=>item.parent!==node.parent)){showExplorerNotice('Select siblings to group them.',true);return;}
+    if(confirm('Group '+nodes.length+' selected instance(s) into a Model?')) void editExplorer(node,'group',{ids:nodes.map(n=>n.id)}).then(result=>{if(result?.entry&&explorer===state){for(const old of state.selection.values())old.row.classList.remove('selected');state.selection.clear();const group=node.parent?.children.find(n=>n.id===result.entry.id);if(group)selectExplorerNode(group);else revealExplorer(createExplorerNode(result.entry,0));}});
+}
+
+function ungroupExplorer(node) {
+    if(confirm('Move the children of "'+node.name+'" to its parent and remove the container?')) void editExplorer(node,'ungroup');
+}
+
+function pasteExplorer(node) {
+    const state=explorer, clip=state?.clipboard;
+    if (!clip||!node.id||clip.node===node) return;
+    if (!confirm((clip.mode==='cut'?'Move':'Copy')+' "'+clip.node.name+'" into "'+node.name+'"?')) return;
+    void editExplorer(clip.node,clip.mode==='cut'?'reparent':'clone',{targetId:node.id},node).then(result=>{if(result&&clip.mode==='cut'&&explorer===state)state.clipboard=null;});
+}
+
+async function duplicateExplorer(node) {
+    const state=explorer;
+    if (!state||!node.id) return;
+    try {
+        let parent=node.parent;
+        if (!parent?.id) {
+            const data=await fetchExplorer(state,'ancestors',node.id,0,50);
+            const info=data.entries?.at(-2);
+            if (!info?.id) return;
+            parent={id:info.id};
+        }
+        await editExplorer(node,'clone',{targetId:parent.id},parent.branch?parent:null);
+    } catch(err){showExplorerNotice(err.message,true);}
+}
+
+function deleteExplorer(node,children) {
+    if (confirm(children?'Delete all children of "'+node.name+'"?':'Delete "'+node.name+'" and its descendants?')) void editExplorer(node,children?'clearChildren':'destroy');
+}
+
+document.addEventListener('pointerdown',event=>{if(!event.target.closest('#explorerContextMenu'))closeExplorerMenu();});
+document.addEventListener('keydown',event=>{
+    if(currentView!=='explorer'||!explorer?.selected||event.target.closest('input,textarea,select,dialog,[contenteditable]'))return;
+    const node=explorer.selected;
+    const ctrl=event.ctrlKey||event.metaKey;
+    if(event.key==='Escape'){closeExplorerMenu();return;}
+    if(event.key==='F2'&&node.id&&node.structural!==false&&node.parent?.depth!==0){event.preventDefault();renameExplorer(node);}
+    else if(event.key==='Delete'&&node.id&&node.structural!==false&&node.parent?.depth!==0){event.preventDefault();deleteExplorer(node,event.shiftKey);}
+    else if(ctrl&&event.key.toLowerCase()==='x'&&node.id){event.preventDefault();explorer.clipboard={node,mode:'cut'};showExplorerNotice('Cut: '+node.name);}
+    else if(ctrl&&event.key.toLowerCase()==='c'&&node.id&&!window.getSelection()?.toString()){event.preventDefault();explorer.clipboard={node,mode:'copy'};showExplorerNotice('Copied: '+node.name);}
+    else if(ctrl&&event.key.toLowerCase()==='v'&&node.id){event.preventDefault();pasteExplorer(node);}
+    else if(ctrl&&event.key.toLowerCase()==='d'&&node.id){event.preventDefault();void duplicateExplorer(node);}
+    else if(ctrl&&event.key.toLowerCase()==='g'&&node.id){event.preventDefault();groupExplorer(node);}
+    else if(ctrl&&event.key.toLowerCase()==='u'&&node.id&&['Folder','Model'].includes(node.className)){event.preventDefault();ungroupExplorer(node);}
+});
+
 $('explorerRefresh').addEventListener('click', () => { resetExplorer(); startExplorer(); });
-explorerTreeFilter.addEventListener('input', filterExplorerTree);
+explorerTreeFilter.addEventListener('input', searchExplorer);
 explorerPropFilter.addEventListener('input', () => {
     if (!explorer?.selected) return;
     clearTimeout(explorer.filterTimer);
     const state = explorer;
     const node = explorer.selected;
-    explorer.filterTimer = setTimeout(() => {
-        if (explorer === state) void loadExplorerProperties(node);
-    }, 180);
+    explorer.filterTimer = setTimeout(() => { if (explorer === state) void loadExplorerProperties(node); }, 180);
 });
 
 function resetNilInstancesState() {

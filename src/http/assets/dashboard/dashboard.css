@@ -3113,3 +3113,49 @@ body.android-manager-mode .settings-header {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
+
+
+.explorer-scroll { position: relative; }
+.explorer-node-icon { color: #a4a0b7; flex: 0 0 16px; text-align: center; font-size: 15px; line-height: 1; }
+.explorer-node-icon[data-kind="Folder"] { color: #d7b465; }
+.explorer-node-icon[data-kind="Model"], .explorer-node-icon[data-kind="Part"] { color: #74a8e1; }
+.explorer-node-icon[data-kind="Script"], .explorer-node-icon[data-kind="LocalScript"], .explorer-node-icon[data-kind="ModuleScript"] { color: #a79be8; }
+.explorer-row .explorer-more { width: 27px; flex-shrink: 0; color: var(--text-secondary); font-size: 18px; opacity: .48; }
+.explorer-row:hover .explorer-more, .explorer-row.selected .explorer-more, .explorer-more:focus-visible { opacity: 1; }
+.explorer-row.dragging { opacity: .45; }
+.explorer-row.drop-target { outline: 1px solid var(--blue); outline-offset: -1px; background: var(--blue-dim); }
+.explorer-search-path { font: 10px var(--mono); color: var(--text-secondary); padding: 0 12px 5px 45px; overflow-wrap: anywhere; }
+.explorer-search-results > .explorer-node { border-bottom: 1px solid var(--border); }
+.explorer-category > summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; font-weight: 600; padding: 7px 8px; background: var(--surface-hover); border-top: 1px solid var(--border); }
+.explorer-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 8px; }
+.explorer-section-head h4 { padding-left: 0; }
+.explorer-section-head + .explorer-values { margin-top: 0; }
+.explorer-section-head + .explorer-values h4:empty { display: none; }
+.explorer-editable { cursor: pointer; }
+.explorer-editable:hover, .explorer-editable:focus-visible { background: var(--surface-hover); outline: none; }
+.explorer-inline-action { background: transparent; color: var(--text-secondary); border: 0; border-radius: 3px; cursor: pointer; padding: 0 4px; font-size: 13px; float: right; }
+.explorer-inline-action:hover { color: var(--text); background: var(--surface-hover); }
+.explorer-tags span { display: inline-flex; align-items: center; gap: 5px; }
+.explorer-menu { position: fixed; z-index: 9999; min-width: 220px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface, #18171c); color: var(--text); box-shadow: 0 8px 26px #0007; }
+.explorer-menu-item { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 18px; padding: 7px 9px; background: transparent; border: 0; color: inherit; border-radius: 3px; text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
+.explorer-menu-item:hover:not(:disabled), .explorer-menu-item:focus-visible { background: var(--blue-dim); }
+.explorer-menu-item:disabled { opacity: .36; cursor: default; }
+.explorer-menu-item kbd { color: var(--text-secondary); font: 10px var(--mono); }
+.explorer-menu-sep { height: 1px; margin: 4px; background: var(--border); }
+.explorer-dialog { background: var(--surface, #18171c); color: var(--text); width: min(440px, calc(100vw - 24px)); border: 1px solid var(--border); padding: 18px; border-radius: 8px; margin: auto; box-shadow: 0 12px 48px #0008; }
+.explorer-dialog::backdrop { background: #0008; }
+.explorer-dialog-form { display: grid; gap: 12px; }
+.explorer-dialog-form h3 { margin: 0; font-size: 15px; }
+.explorer-field { display: grid; gap: 5px; font-size: 12px; color: var(--text-secondary); }
+.explorer-field input, .explorer-field select, .explorer-field textarea { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text); font: 12px var(--mono); }
+.explorer-field textarea { resize: vertical; min-height: 90px; }
+.explorer-dialog-error, .explorer-notice.error { color: #e98181; overflow-wrap: anywhere; font-size: 12px; }
+.explorer-dialog-error:empty { display: none; }
+.explorer-dialog .explorer-pager { justify-content: flex-end; padding: 0; }
+.explorer-notice { margin: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 5px; font-size: 12px; }
+.explorer-pins { border-bottom: 1px solid var(--border); padding: 5px 8px; }
+.explorer-pin-head { color: var(--text-secondary); font-size: 11px; padding: 4px; }
+.explorer-pin-row { display: flex; justify-content: space-between; align-items: center; }
+.explorer-pin-link { background: transparent; border: 0; color: var(--text); cursor: pointer; padding: 5px; text-align: left; font-size: 12px; overflow-wrap: anywhere; }
+.explorer-field .explorer-color-picker { width: 100%; height: 34px; padding: 3px; cursor: pointer; }
+.explorer-editable.drop-target { outline: 1px solid var(--blue); background: var(--blue-dim); }

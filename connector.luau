@@ -632,7 +632,7 @@ local function GetRegistrationInfo()
         robloxVersion = GetRobloxVersion(),
         platform = GetPlatformName(),
         sessionId = GetStableClientSessionId(),
-        connectorVersion = "2.6.4",
+        connectorVersion = "2.7.0",
         protocolVersion = 2,
         ready = false,
     }
@@ -1913,7 +1913,7 @@ Owner.Bridge = Bridge
         local tools = {}
         for name in Bridge.Callbacks do table.insert(tools, name) end
         table.sort(tools)
-        return { ready = Bridge.Ready == true, transport = Bridge.Transport, webSocketDisabled = getgenv().DisableWebSocket == true, webSocketAvailable = WebSocketConnect ~= nil, fallbackReason = Bridge.Fallback, connectorVersion = "2.6.4", protocolVersion = 2, sessionId = GetStableClientSessionId(), placeId = game.PlaceId, jobId = game.JobId, characterReady = Players.LocalPlayer and Players.LocalPlayer.Character ~= nil, supportedTools = tools }
+        return { ready = Bridge.Ready == true, transport = Bridge.Transport, webSocketDisabled = getgenv().DisableWebSocket == true, webSocketAvailable = WebSocketConnect ~= nil, fallbackReason = Bridge.Fallback, connectorVersion = "2.7.0", protocolVersion = 2, sessionId = GetStableClientSessionId(), placeId = game.PlaceId, jobId = game.JobId, characterReady = Players.LocalPlayer and Players.LocalPlayer.Character ~= nil, supportedTools = tools }
     end)
 
     Bridge:BindToTypeRaw("get-console-output", function(data)
@@ -2305,142 +2305,431 @@ Owner.Bridge = Bridge
         }
     end)
 
-    local ExplorerInstances = {}
-    local ExplorerSlots = {}
-    local ExplorerSlot = 1
-    local ExplorerProperties = {}
+    do
+        local refs = setmetatable({}, { __mode = "v" })
+        local catalogs = {}
+        local searchCache
+        local searchSerial = 0
+        local classList, classMap
+        local types = {string=true,boolean=true,number=true,Vector2=true,Vector3=true,Color3=true,CFrame=true,UDim=true,UDim2=true,BrickColor=true,NumberRange=true,Rect=true,NumberSequence=true,ColorSequence=true,PhysicalProperties=true,Font=true,Ray=true,Vector2int16=true,Vector3int16=true,EnumItem=true,Instance=true,["nil"]=true}
 
-    local function ExplorerText(value, limit)
-        if #value > limit then
-            local stop = utf8.offset(value, 0, limit + 1)
-            value = value:sub(1, (stop or limit + 1) - 1) .. "…"
-        end
-        return utf8.len(value) and value or "[Invalid UTF-8]"
-    end
-
-    local function ExplorerNode(instance)
-        local id = instance:GetDebugId()
-        if not ExplorerInstances[id] then
-            local oldId = ExplorerSlots[ExplorerSlot]
-            if oldId then ExplorerInstances[oldId] = nil end
-            ExplorerSlots[ExplorerSlot] = id
-            ExplorerSlot = ExplorerSlot % 2048 + 1
-            ExplorerInstances[id] = instance
-        end
-        return {
-            id = id,
-            name = ExplorerText(instance.Name, 120),
-            className = instance.ClassName,
-            hasChildren = instance:FindFirstChildWhichIsA("Instance") ~= nil,
-        }
-    end
-
-    local function ExplorerValue(name, value)
-        local kind = typeof(value)
-        if kind == "string" then value = ExplorerText(value, 240) end
-        if kind == "Instance" then
-            value = { type = kind, path = ExplorerText(SafeFullName(value), 240) }
-        end
-        return { name = name, kind = kind, value = value }
-    end
-
-    Bridge:BindToType("explore-instances", function(data)
-        local instance = if data.debugId then ExplorerInstances[data.debugId] else game
-        assert(instance and (instance == game or instance:IsDescendantOf(game)), "Instance unavailable. Refresh the tree to get the current hierarchy.")
-        local offset = math.clamp(math.floor(tonumber(data.offset) or 0), 0, 1000000)
-        local limit = math.clamp(math.floor(tonumber(data.limit) or 30), 1, 50)
-        if data.operation == "children" then
-            local children = instance:GetChildren()
-            local entries = {}
-            local last = math.min(#children, offset + limit)
-            for i = offset + 1, last do
-                entries[#entries + 1] = ExplorerNode(children[i])
+        local function clip(value, limit)
+            if #value > limit then
+                local stop = utf8.offset(value, 0, limit + 1)
+                value = value:sub(1, (stop or limit + 1) - 1) .. "…"
             end
-            return { entries = entries, total = #children, nextOffset = if last < #children then last else nil }
+            return utf8.len(value) and value or "[Invalid UTF-8]"
         end
 
-        assert(data.operation == "properties", "Invalid Explorer operation.")
-        local class = instance.ClassName
-        local catalog = ExplorerProperties[class]
-        if not catalog then
-            local names = { "Name", "ClassName", "Parent" }
-            local seen = { Name = true, ClassName = true, Parent = true }
-            local ok, props = pcall(function()
-                return game:GetService("ReflectionService"):GetPropertiesOfClass(class)
+        local function live(obj)
+            return obj and (obj == game or obj:IsDescendantOf(game))
+        end
+
+        local function resolve(id)
+            if not id then return game end
+            local obj = refs[id] or GetInstanceByDebugId(id)
+            assert(live(obj), "Instance unavailable. Refresh the tree.")
+            refs[id] = obj
+            return obj
+        end
+
+        local function node(obj, path)
+            local id = obj:GetDebugId()
+            refs[id] = obj
+            InstanceByDebugId[id] = obj
+            local ok, children = pcall(obj.GetChildren, obj)
+            return { id=id, name=clip(obj.Name,240), className=obj.ClassName, hasChildren=ok and #children>0, childCount=ok and #children or 0, path=path and clip(SafeFullName(obj),800) or nil }
+        end
+
+        local function sorted(children)
+            local ranks = {Camera=1,Terrain=2,Folder=3,Model=5}
+            local records = {}
+            for i, obj in children do
+                records[i]={obj=obj,rank=ranks[obj.ClassName] or 4,name=obj.Name:lower(),class=obj.ClassName,index=i}
+            end
+            table.sort(records,function(a,b)
+                if a.rank~=b.rank then return a.rank<b.rank end
+                if a.name~=b.name then return a.name<b.name end
+                if a.class~=b.class then return a.class<b.class end
+                return a.index<b.index
             end)
-            local reflected = ok and typeof(props) == "table" and #props > 0
+            for i,r in records do children[i]=r.obj end
+            return children
+        end
+
+        local function row(name,value,meta)
+            local kind=typeof(value)
+            local truncated=false
+            if kind=="string" then
+                truncated=#value>1600 or utf8.len(value)==nil
+                value=clip(value,1600)
+            elseif kind=="Instance" then
+                local id=value:GetDebugId()
+                refs[id]=value
+                value={type=kind,path=clip(SafeFullName(value),800),debugId=id,className=value.ClassName}
+            elseif kind=="BrickColor" then value={type=kind,number=value.Number,name=value.Name}
+            elseif kind=="NumberRange" then value={type=kind,min=value.Min,max=value.Max}
+            elseif kind=="Rect" then value={type=kind,min={x=value.Min.X,y=value.Min.Y},max={x=value.Max.X,y=value.Max.Y}}
+            elseif kind=="NumberSequence" or kind=="ColorSequence" then
+                local items={}
+                for _,k in value.Keypoints do
+                    if kind=="NumberSequence" then items[#items+1]=string.format("%.9g, %.9g, %.9g",k.Time,k.Value,k.Envelope)
+                    else items[#items+1]=string.format("%.9g, %.9g, %.9g, %.9g",k.Time,k.Value.R*255,k.Value.G*255,k.Value.B*255) end
+                end
+                value=table.concat(items,"; ")
+                if #value>1600 then truncated=true; value=clip(value,1600) end
+            elseif kind=="PhysicalProperties" then value=table.concat({value.Density,value.Friction,value.Elasticity,value.FrictionWeight,value.ElasticityWeight},", ")
+            elseif kind=="Font" then value=table.concat({value.Family,value.Weight.Name,value.Style.Name},", ")
+            elseif kind=="Ray" then value=table.concat({value.Origin.X,value.Origin.Y,value.Origin.Z,value.Direction.X,value.Direction.Y,value.Direction.Z},", ")
+            elseif kind=="Vector2int16" then value=table.concat({value.X,value.Y},", ")
+            elseif kind=="Vector3int16" then value=table.concat({value.X,value.Y,value.Z},", ")
+            end
+            local writable=types[kind]==true and not truncated and (not meta or meta.writable~=false)
+            return {name=name,kind=kind,value=value,writable=writable,category=meta and meta.category or nil,enumType=meta and meta.enumType or nil,truncated=truncated or nil}
+        end
+
+        local function catalog(obj)
+            local class=obj.ClassName
+            if catalogs[class] then return catalogs[class] end
+            local entries,seen={},{}
+            local function add(name,meta)
+                if type(name)~="string" or seen[name] then return end
+                seen[name]=true
+                entries[#entries+1]={name=name,category=meta and meta.category or "Data",writable=not meta or meta.writable~=false,enumType=meta and meta.enumType}
+            end
+            local ok,props=pcall(function() return game:GetService("ReflectionService"):GetPropertiesOfClass(class) end)
+            local reflected=ok and type(props)=="table" and #props>0
             if reflected then
                 for _, prop in props do
-                    local name = prop.Name
-                    if typeof(name) == "string" and not seen[name] then
-                        names[#names + 1] = name
-                        seen[name] = true
-                    end
+                    local display=prop.Display
+                    local permits=prop.Permits
+                    add(prop.Name,{category=display and display.Category or "Other",writable=permits and permits.Write~=nil or false,enumType=prop.Type and prop.Type.EnumType})
                 end
             else
-                AddUnique(names, seen, GetDefaultProperties(instance))
+                for _,name in GetDefaultProperties(obj) do add(name) end
+                if type(getproperties)=="function" then
+                    local good,values=pcall(getproperties,obj)
+                    if good and type(values)=="table" then
+                        for k,v in values do add(type(k)=="string" and k or type(v)=="string" and v or nil) end
+                    end
+                end
             end
-            table.sort(names)
-            catalog = { names = names, reflected = reflected }
-            ExplorerProperties[class] = catalog
+            for _,name in {"Name","ClassName","Parent"} do add(name) end
+            table.sort(entries,function(a,b) if a.category~=b.category then return a.category<b.category end return a.name<b.name end)
+            local out={entries=entries,reflected=reflected}
+            catalogs[class]=out
+            return out
         end
 
-        local names = catalog.names
-        local filter = typeof(data.filter) == "string" and data.filter:sub(1, 100) or ""
-        if filter ~= "" then
-            names = {}
-            local query = string.lower(filter)
-            for _, name in catalog.names do
-                if string.find(string.lower(name), query, 1, true) then names[#names + 1] = name end
+        local function page(entries,offset,limit,convert)
+            local out={}
+            local last=math.min(#entries,offset+limit)
+            for i=offset+1,last do
+                local ok,v=pcall(convert,entries[i])
+                if ok and v~=nil then out[#out+1]=v end
             end
-            if #names == 0 and not catalog.reflected and filter:match("^[%a][%w_]*$") then
-                names[1] = filter
-            end
+            return out,#entries,last<#entries and last or nil
         end
 
-        local rows = {}
-        local last = math.min(#names, offset + math.min(limit, 30))
-        for i = offset + 1, last do
-            local name = names[i]
-            local ok, value = pcall(function() return instance[name] end)
-            rows[#rows + 1] = if ok and typeof(value) ~= "function" and typeof(value) ~= "RBXScriptSignal"
-                then ExplorerValue(name, value)
-                else { name = name, kind = "unreadable" }
-        end
-
-        local attributes, tags = {}, {}
-        local attrCount, tagCount = 0, 0
-        if offset == 0 then
-            local values = instance:GetAttributes()
-            local keys = {}
-            for name in values do keys[#keys + 1] = name end
-            table.sort(keys)
-            attrCount = #keys
-            for i = 1, math.min(attrCount, 24) do
-                local name = keys[i]
-                attributes[i] = ExplorerValue(ExplorerText(name, 100), values[name])
+        local function classes()
+            if classList then return classList end
+            local list,map={},{}
+            local ok,props=pcall(function() return game:GetService("ReflectionService"):GetClasses() end)
+            if ok and type(props)=="table" then
+                for _,v in props do
+                    if type(v.Name)=="string" then
+                        list[#list+1]={name=v.Name,creatable=v.Permits~=nil and v.Permits.New~=nil}
+                        map[v.Name:lower()]=v.Name
+                    end
+                end
             end
-            local allTags = CollectionService:GetTags(instance)
-            tagCount = #allTags
-            table.sort(allTags)
-            for i = 1, math.min(tagCount, 30) do tags[i] = ExplorerText(allTags[i], 80) end
+            table.sort(list,function(a,b) return a.name<b.name end)
+            classList,classMap=list,map
+            return list
         end
 
-        return {
-            name = ExplorerText(instance.Name, 120),
-            className = class,
-            path = if instance == game then "game" else ExplorerText(SafeFullName(instance), 480),
-            debugId = instance:GetDebugId(),
-            reflected = catalog.reflected,
-            properties = rows,
-            total = #names,
-            nextOffset = if last < #names then last else nil,
-            attributes = attributes,
-            attributeCount = attrCount,
-            tags = tags,
-            tagCount = tagCount,
-        }
-    end)
+        local function pathExpr(obj)
+            local parts={}
+            while obj and obj~=game do
+                table.insert(parts,1,"["..string.format("%q",obj.Name).."]")
+                obj=obj.Parent
+            end
+            return "game"..table.concat(parts)
+        end
+
+        local function search(query, data, serial)
+            local mode,term=query:match("^(%a+):%s*(.*)$")
+            mode=mode and mode:lower()
+            term=(term or query):lower()
+            if term=="" then return {} end
+            local found={}
+            local prefix = query:lower()
+            local className
+            if mode=="is" or mode=="class" then classes(); className=classMap[term] end
+            if mode=="tag" then
+                local tags=CollectionService:GetAllTags()
+                local seen={}
+                for _,tag in tags do
+                    if tag:lower():find(term,1,true) then
+                        for _,obj in CollectionService:GetTagged(tag) do
+                            if not seen[obj] and live(obj) then seen[obj]=true; found[#found+1]=obj end
+                        end
+                    end
+                end
+                return found
+            end
+            for i,obj in game:GetDescendants() do
+                if i%1500==0 then
+                    task.wait()
+                    assert(serial==searchSerial,"Search superseded.")
+                    assert(not data.deadlineAt or DateTime.now().UnixTimestampMillis<data.deadlineAt,"Search timed out. Narrow the query.")
+                end
+                local ok,match=pcall(function()
+                    if mode=="attr" or mode=="attribute" then
+                        for name in obj:GetAttributes() do if name:lower():find(term,1,true) then return true end end
+                        return false
+                    elseif mode=="is" or mode=="class" then
+                        if obj.ClassName:lower():find(term,1,true) then return true end
+                        if className then local good,yes=pcall(obj.IsA,obj,className); return good and yes end
+                        return false
+                    elseif mode=="path" then return SafeFullName(obj):lower():find(term,1,true)~=nil
+                    elseif mode=="name" then return obj.Name:lower():find(term,1,true)~=nil
+                    else return obj.Name:lower():find(prefix,1,true)~=nil or obj.ClassName:lower():find(prefix,1,true)~=nil end
+                end)
+                if ok and match then found[#found+1]=obj end
+            end
+            return found
+        end
+
+        Bridge:BindToType("explore-instances",function(data)
+            local offset=math.clamp(math.floor(tonumber(data.offset) or 0),0,2000000)
+            local limit=math.clamp(math.floor(tonumber(data.limit) or 30),1,50)
+            local filter=type(data.filter)=="string" and data.filter:sub(1,160) or ""
+            local op=data.operation
+            if op=="classes" then
+                local entries={}
+                local term=filter:lower()
+                for _,v in classes() do if v.name:lower():find(term,1,true) then entries[#entries+1]=v end end
+                local result,total,nextOffset=page(entries,offset,limit,function(v) return v end)
+                return {entries=result,total=total,nextOffset=nextOffset}
+            elseif op=="search" then
+                if not searchCache or searchCache.query~=filter or offset==0 or os.clock()-searchCache.at>30 then
+                    searchSerial+=1
+                    local serial=searchSerial
+                    local items=search(filter,data,serial)
+                    assert(serial==searchSerial,"Search superseded.")
+                    local cache={query=filter,at=os.clock(),items=items}
+                    searchCache=cache
+                    task.delay(35,function() if searchSerial==serial then searchCache=nil end end)
+                end
+                local entries,total,nextOffset=page(searchCache.items,offset,math.min(limit,15),function(obj) if live(obj) then return node(obj,true) end end)
+                return {entries=entries,total=total,nextOffset=nextOffset}
+            end
+            local obj=resolve(data.debugId)
+            if op=="children" then
+                local entries,total,nextOffset=page(sorted(obj:GetChildren()),offset,limit,node)
+                return {entries=entries,total=total,nextOffset=nextOffset}
+            elseif op=="ancestors" then
+                local list={}
+                local cur=obj
+                while cur and cur~=game do table.insert(list,1,node(cur)); cur=cur.Parent end
+                local entries,total,nextOffset=page(list,offset,limit,function(v) return v end)
+                return {entries=entries,total=total,nextOffset=nextOffset}
+            elseif op=="attributes" then
+                local attrs=obj:GetAttributes()
+                local names={}
+                for name in attrs do if name:lower():find(filter:lower(),1,true) then names[#names+1]=name end end
+                table.sort(names)
+                local entries,total,nextOffset=page(names,offset,math.min(limit,10),function(name) return row(name,attrs[name]) end)
+                return {entries=entries,total=total,nextOffset=nextOffset}
+            elseif op=="tags" then
+                local names={}
+                for _,tag in CollectionService:GetTags(obj) do if tag:lower():find(filter:lower(),1,true) then names[#names+1]=tag end end
+                table.sort(names)
+                local entries,total,nextOffset=page(names,offset,limit,function(v) return v end)
+                return {entries=entries,total=total,nextOffset=nextOffset}
+            end
+            assert(op=="properties","Invalid Explorer operation.")
+            local c=catalog(obj)
+            local entries={}
+            for _,meta in c.entries do if meta.name:lower():find(filter:lower(),1,true) then entries[#entries+1]=meta end end
+            if #entries==0 and not c.reflected and filter:match("^[%a][%w_]*$") then entries[1]={name=filter,category="Other",writable=true} end
+            local properties,total,nextOffset=page(entries,offset,math.min(limit,10),function(meta)
+                local ok,value=pcall(function() return obj[meta.name] end)
+                if not ok or typeof(value)=="function" or typeof(value)=="RBXScriptSignal" then return {name=meta.name,kind="unreadable",category=meta.category,writable=false} end
+                local good,r=pcall(row,meta.name,value,meta)
+                if not good then return {name=meta.name,kind="unreadable",category=meta.category,writable=false} end
+                if (meta.name=="Name" and (obj.Parent==game or obj:IsA("Terrain"))) or meta.name=="ClassName" or meta.name=="Parent" or meta.name=="Source" or meta.name=="RobloxLocked" or meta.name=="Capabilities" or meta.name=="Sandboxed" then r.writable=false end
+                return r
+            end)
+            local attrs=obj:GetAttributes()
+            local count=0
+            for _ in attrs do count+=1 end
+            return {name=clip(obj.Name,240),className=obj.ClassName,path=obj==game and "game" or clip(SafeFullName(obj),1000),debugId=obj:GetDebugId(),expression=clip(pathExpr(obj),1200),reflected=c.reflected,properties=properties,total=total,nextOffset=nextOffset,attributeCount=count,tagCount=#CollectionService:GetTags(obj),sections=true,editable=obj~=game and not obj:IsA("Player"),structural=obj~=game and obj.Parent~=game and not obj:IsA("Player") and not obj:IsA("Terrain")}
+        end)
+
+        local function number(value)
+            local n=tonumber(value)
+            assert(n and n==n and math.abs(n)<math.huge,"Expected a finite number.")
+            return n
+        end
+
+        local function numbers(value,count)
+            local out={}
+            for item in string.gmatch(value,"[^,%s]+") do out[#out+1]=number(item) end
+            assert(#out==count,"Expected "..count.." numeric components.")
+            return table.unpack(out)
+        end
+
+        local function decode(kind,value)
+            assert(types[kind],"Unsupported value type.")
+            if kind=="nil" then return nil end
+            assert(type(value)=="string" and #value<=4096,"Invalid value.")
+            if kind=="string" then return value
+            elseif kind=="boolean" then assert(value=="true" or value=="false","Expected true or false."); return value=="true"
+            elseif kind=="number" then return number(value)
+            elseif kind=="Vector2" then return Vector2.new(numbers(value,2))
+            elseif kind=="Vector3" then return Vector3.new(numbers(value,3))
+            elseif kind=="Color3" then
+                local r,g,b=numbers(value,3)
+                assert(r>=0 and r<=255 and g>=0 and g<=255 and b>=0 and b<=255,"RGB must be 0–255.")
+                return Color3.new(r/255,g/255,b/255)
+            elseif kind=="CFrame" then return CFrame.new(numbers(value,12))
+            elseif kind=="UDim" then return UDim.new(numbers(value,2))
+            elseif kind=="UDim2" then return UDim2.new(numbers(value,4))
+            elseif kind=="BrickColor" then return BrickColor.new(number(value))
+            elseif kind=="NumberRange" then return NumberRange.new(numbers(value,2))
+            elseif kind=="Rect" then return Rect.new(numbers(value,4))
+            elseif kind=="Vector2int16" then return Vector2int16.new(numbers(value,2))
+            elseif kind=="Vector3int16" then return Vector3int16.new(numbers(value,3))
+            elseif kind=="PhysicalProperties" then return PhysicalProperties.new(numbers(value,5))
+            elseif kind=="Ray" then
+                local x,y,z,dx,dy,dz=numbers(value,6)
+                return Ray.new(Vector3.new(x,y,z),Vector3.new(dx,dy,dz))
+            elseif kind=="Font" then
+                local family,weight,style=value:match("^%s*(.-)%s*,%s*([%w_]+)%s*,%s*([%w_]+)%s*$")
+                assert(family and family~="","Expected family, weight, style.")
+                return Font.new(family,Enum.FontWeight[weight],Enum.FontStyle[style])
+            elseif kind=="NumberSequence" or kind=="ColorSequence" then
+                local points={}
+                for part in value:gmatch("[^;]+") do
+                    assert(#points<20,"At most 20 keypoints are supported.")
+                    if kind=="NumberSequence" then points[#points+1]=NumberSequenceKeypoint.new(numbers(part,3))
+                    else
+                        local t,r,g,b=numbers(part,4)
+                        assert(r>=0 and r<=255 and g>=0 and g<=255 and b>=0 and b<=255,"RGB must be 0–255.")
+                        points[#points+1]=ColorSequenceKeypoint.new(t,Color3.new(r/255,g/255,b/255))
+                    end
+                end
+                assert(#points>=2,"At least two keypoints are required.")
+                return if kind=="NumberSequence" then NumberSequence.new(points) else ColorSequence.new(points)
+            elseif kind=="EnumItem" then
+                local family,item=value:match("^Enum%.([%w_]+)%.([%w_]+)$")
+                if not family then family,item=value:match("^([%w_]+)%.([%w_]+)$") end
+                assert(family and item,"Expected Enum.Type.Item.")
+                return Enum[family][item]
+            elseif kind=="Instance" then
+                if value=="" then return nil end
+                return resolve(value)
+            end
+            error("Unsupported value.")
+        end
+
+        local function mutable(obj,structural)
+            assert(obj~=game and not obj:IsA("Player"),"This instance is protected from Explorer edits.")
+            if structural then assert(obj.Parent~=game and not obj:IsA("Terrain"),"Root services and Terrain cannot be moved, renamed or destroyed.") end
+        end
+
+        Bridge:BindToType("edit-explorer-instance",function(data)
+            assert(data.confirmed==true,"Explorer edit not confirmed.")
+            local obj=resolve(data.debugId)
+            local op,name=data.operation,data.name
+            local target
+            if op=="group" then
+                mutable(obj,true)
+                local ids=data.ids
+                assert(type(ids)=="table" and #ids>=1 and #ids<=50,"Select 1–50 siblings.")
+                local parent=obj.Parent
+                local items,seen={},{}
+                for _,id in ids do
+                    local item=resolve(id)
+                    mutable(item,true)
+                    assert(item.Parent==parent,"Grouping requires siblings.")
+                    if not seen[item] then items[#items+1]=item; seen[item]=true end
+                end
+                target=Instance.new("Model")
+                target.Name="Model"
+                target.Parent=parent
+                local moved={}
+                local ok,err=pcall(function() for _,item in items do item.Parent=target; moved[#moved+1]=item end end)
+                if not ok then
+                    for _,item in moved do pcall(function() item.Parent=parent end) end
+                    if #target:GetChildren()==0 then target:Destroy() end
+                    error(err)
+                end
+            elseif op=="ungroup" then
+                mutable(obj,true)
+                assert(obj:IsA("Model") or obj:IsA("Folder"),"Select a Model or Folder.")
+                local parent=obj.Parent
+                local items=obj:GetChildren()
+                local moved={}
+                local ok,err=pcall(function() for _,item in items do mutable(item,true); item.Parent=parent; moved[#moved+1]=item end end)
+                if not ok then
+                    for _,item in moved do pcall(function() item.Parent=obj end) end
+                    error(err)
+                end
+                obj:Destroy()
+            elseif op=="create" then
+                assert(obj~=game,"Select a container below game.")
+                assert(type(name)=="string" and name:match("^[%a][%w_]*$"),"Invalid class name.")
+                assert(name~="Script" and name~="LocalScript" and name~="ModuleScript","Script creation is not supported in Explorer.")
+                target=Instance.new(name)
+                local ok,err=pcall(function() target.Parent=obj end)
+                if not ok then target:Destroy(); error(err) end
+            elseif op=="clone" then
+                mutable(obj,true)
+                local dest=resolve(data.targetId)
+                assert(dest~=game,"Cannot insert into game.")
+                target=obj:Clone()
+                assert(target,"Instance is not archivable.")
+                local ok,err=pcall(function() target.Parent=dest end)
+                if not ok then target:Destroy(); error(err) end
+            else
+                mutable(obj,op=="rename" or op=="reparent" or op=="destroy" or op=="clearChildren")
+                if op=="rename" then
+                    assert(type(name)=="string" and #name>0 and #name<=256,"Invalid name.")
+                    obj.Name=name
+                elseif op=="reparent" then
+                    local dest=resolve(data.targetId)
+                    assert(dest~=game and dest~=obj and not dest:IsDescendantOf(obj),"Invalid destination.")
+                    obj.Parent=dest
+                elseif op=="destroy" then obj:Destroy()
+                elseif op=="clearChildren" then obj:ClearAllChildren()
+                elseif op=="addTag" then CollectionService:AddTag(obj,name)
+                elseif op=="removeTag" then CollectionService:RemoveTag(obj,name)
+                elseif op=="attribute" then
+                    assert(data.kind~="nil" and data.kind~="Instance" and data.kind~="EnumItem" and data.kind~="Ray" and data.kind~="PhysicalProperties" and data.kind~="Vector2int16" and data.kind~="Vector3int16","Use a supported attribute type.")
+                    obj:SetAttribute(name,decode(data.kind,data.value))
+                elseif op=="removeAttribute" then obj:SetAttribute(name,nil)
+                elseif op=="property" then
+                    assert(not (name=="Name" and (obj.Parent==game or obj:IsA("Terrain"))) and name~="Parent" and name~="ClassName" and name~="Source" and name~="Capabilities" and name~="Sandboxed" and name~="RobloxLocked","This property is not editable.")
+                    local old=obj[name]
+                    local expected=typeof(old)
+                    local meta
+                    for _,v in catalog(obj).entries do if v.name==name then meta=v; break end end
+                    assert(meta and meta.writable~=false,"Read-only property.")
+                    assert(expected==data.kind or ((expected=="Instance" or expected=="nil") and (data.kind=="Instance" or data.kind=="nil")),"Property type changed.")
+                    local value=decode(data.kind,data.value)
+                    if expected=="EnumItem" then assert(value.EnumType==old.EnumType,"Incorrect enum type.") end
+                    obj[name]=value
+                else error("Invalid Explorer edit.") end
+            end
+            searchSerial+=1
+            searchCache=nil
+            local result=target or obj
+            return {ok=true,entry=live(result) and node(result,true) or nil}
+        end)
+    end
 
     Bridge:BindToType("get-game-info", function(data)
         local productInfo = MarketplaceService:GetProductInfo(game.PlaceId)
@@ -2976,7 +3265,7 @@ Owner.Bridge = Bridge
         return {
             executor = executorName,
             version = executorVersion,
-            connectorVersion = "2.6.4",
+            connectorVersion = "2.7.0",
             protocolVersion = 2,
             capabilities = caps,
             resolvedApis = resolved,

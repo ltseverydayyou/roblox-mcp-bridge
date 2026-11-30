@@ -75,6 +75,24 @@ A live status dashboard is available at `http://localhost:16384/` when the serve
 
 When an update is available, the dashboard shows a dismissible banner with the published version and a copyable update command. The MCP server also exposes `check-for-updates` for an on-demand read-only check. Neither path installs anything automatically; run `npm run update` from the repository and restart the bridge when you are ready.
 
+### Explorer
+
+The Explorer opens a live hierarchy for the selected client and job. Small branches load all children automatically; larger branches retain loaded pages and expose **Load more** and **Load all direct children**. The search field queries the complete accessible DataModel rather than the loaded tree. Prefixes include `name:`, `is:`, `class:`, `tag:`, `attr:` and `path:`. Class suggestions depend on ReflectionService support.
+
+Properties are grouped using engine reflection categories, with independent paginated attributes and CollectionService tags. Double-click an editable value or use its edit button to change the value. The attributes and tags sections include add and remove controls. The Properties panel can copy an instance's Lua path and DebugId.
+
+Right-click an instance or select its action menu to cut, copy, paste, duplicate, rename, delete, insert, group, ungroup, pin, reveal or navigate to its parent. Ctrl-click selects multiple instances; Shift-click selects a loaded sibling range. Drag an instance onto another instance to request reparenting, or onto an instance-valued property to assign a reference. Structural edits and deletion require confirmation.
+
+| Shortcut | Action |
+|---|---|
+| F2 | Rename |
+| Ctrl+X / Ctrl+C / Ctrl+V | Cut / copy / paste into selection |
+| Ctrl+D | Duplicate |
+| Ctrl+G / Ctrl+U | Group selected siblings / ungroup |
+| Delete / Shift+Delete | Delete instance / delete children |
+
+The Explorer uses a dedicated typed mutation endpoint, never arbitrary Lua text. The connector validates instance references, supported datatypes, root-service protection and Roblox property permissions. Inaccessible properties and oversized or unsupported values are shown without edit controls. Server-only objects cannot be accessed through a client connector; nil instances remain available in the separate Nil Instances view. Changes are local client operations and do not guarantee server replication. Restart the bridge and reload the updated connector after updating both components.
+
 ## Security
 
 **This server allows arbitrary code execution.** Any connected AI client can run Lua code in your Roblox session, take screenshots, and read client data.

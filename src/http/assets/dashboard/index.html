@@ -357,7 +357,7 @@
                 <div class="scripts-header explorer-header">
                     <div>
                         <h2 class="scripts-title">Explorer</h2>
-                        <p class="scripts-sub">Browse the connected client's live instance tree and properties.</p>
+                        <p class="scripts-sub">Browse and edit the connected client's live instance hierarchy.</p>
                     </div>
                     <button class="settings-test-btn" id="explorerRefresh" type="button">Refresh tree</button>
                 </div>
@@ -365,14 +365,14 @@
                     <section class="explorer-panel" aria-label="Instance hierarchy">
                         <div class="explorer-panel-head">
                             <h3>Instances</h3>
-                            <input id="explorerTreeFilter" type="search" aria-label="Filter loaded instances" placeholder="Filter loaded instances" autocomplete="off">
+                            <input id="explorerTreeFilter" type="search" aria-label="Search all live instances" placeholder="Search name, is:Part, tag:..." maxlength="160" autocomplete="off">
                         </div>
                         <div id="explorerTree" class="explorer-scroll"></div>
                     </section>
                     <section class="explorer-panel" aria-label="Instance properties">
                         <div class="explorer-panel-head">
                             <h3>Properties</h3>
-                            <input id="explorerPropFilter" type="search" aria-label="Filter properties" placeholder="Filter properties" autocomplete="off" maxlength="100" disabled>
+                            <input id="explorerPropFilter" type="search" aria-label="Filter properties, attributes and tags" placeholder="Filter values" autocomplete="off" maxlength="100" disabled>
                         </div>
                         <div id="explorerDetails" class="explorer-scroll" aria-live="polite"></div>
                     </section>

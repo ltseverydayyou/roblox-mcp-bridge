@@ -153,7 +153,7 @@ export function SendArbitraryDataToClient(type: string, data: Record<string, unk
   const requestId = id ?? crypto.randomUUID();
   const context = requestContext();
   const deadlineAt = typeof data.deadlineAt === "number" ? data.deadlineAt : Date.now() + TOOL_RESPONSE_TIMEOUT;
-  const mutating = ["execute", "get-data-by-code", "run-script", "stop-script", "cancel-job", "get-job", "inspect-module", "inspect-connections", "click-button", "type-text-box", "interact", "remote-spy", "watch-events", "stop-watching", "state-observation", "observe-action"].includes(type);
+  const mutating = ["execute", "get-data-by-code", "run-script", "stop-script", "cancel-job", "get-job", "inspect-module", "inspect-connections", "click-button", "type-text-box", "interact", "remote-spy", "watch-events", "stop-watching", "state-observation", "observe-action", "edit-explorer-instance"].includes(type);
   const message = { ...data, id: requestId, type, deadlineAt, mutating, agentId: context?.agentId ?? data.agentId ?? "default",
     useSavedRisk: context?.useSavedRisk && riskAwareCommands.has(type) ? true : undefined };
   if (instanceRole === "secondary") {
