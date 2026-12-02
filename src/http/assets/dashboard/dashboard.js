@@ -72,6 +72,7 @@ const DEFAULT_DASHBOARD_PREFERENCES = {
     maxOutputChars: 6000,
     rememberClient: true,
     pauseBackground: true,
+    explorerEnabled: false,
     explorerPageSize: 30
 };
 let dashboardPreferences = loadDashboardPreferences();
@@ -153,7 +154,10 @@ function normalizeDashboardPreferences(value) {
     const accent = /^#[0-9a-f]{6}$/i.test(source.accent || '') ? source.accent.toLowerCase() : DEFAULT_DASHBOARD_PREFERENCES.accent;
     const density = ['comfortable', 'compact'].includes(source.density) ? source.density : DEFAULT_DASHBOARD_PREFERENCES.density;
     const corners = ['rounded', 'soft', 'square'].includes(source.corners) ? source.corners : DEFAULT_DASHBOARD_PREFERENCES.corners;
-    const defaultClientView = ['overview', 'explorer', 'scripts', 'nil-instances', 'tools'].includes(source.defaultClientView) ? source.defaultClientView : DEFAULT_DASHBOARD_PREFERENCES.defaultClientView;
+    const explorerEnabled = source.explorerEnabled === true;
+    const clientViews = ['overview', 'scripts', 'nil-instances', 'tools'];
+    if (explorerEnabled) clientViews.push('explorer');
+    const defaultClientView = clientViews.includes(source.defaultClientView) ? source.defaultClientView : DEFAULT_DASHBOARD_PREFERENCES.defaultClientView;
     const statusRefreshMs = [1000, 2000, 5000, 10000].includes(Number(source.statusRefreshMs)) ? Number(source.statusRefreshMs) : DEFAULT_DASHBOARD_PREFERENCES.statusRefreshMs;
     const scriptsRefreshMs = [2000, 5000, 10000, 30000].includes(Number(source.scriptsRefreshMs)) ? Number(source.scriptsRefreshMs) : DEFAULT_DASHBOARD_PREFERENCES.scriptsRefreshMs;
     const codeFontSize = Math.min(18, Math.max(11, Math.round(Number(source.codeFontSize) || DEFAULT_DASHBOARD_PREFERENCES.codeFontSize)));
@@ -175,6 +179,7 @@ function normalizeDashboardPreferences(value) {
         maxOutputChars,
         rememberClient: source.rememberClient !== false,
         pauseBackground: source.pauseBackground !== false,
+        explorerEnabled,
         explorerPageSize
     };
 }
@@ -214,6 +219,7 @@ function applyDashboardPreferences() {
     document.body.classList.toggle('dashboard-density-compact', dashboardPreferences.density === 'compact');
     document.body.classList.toggle('dashboard-glow', dashboardPreferences.glow);
     document.body.classList.toggle('dashboard-tool-nowrap', dashboardPreferences.wrapToolOutput === false);
+    applyExplorerPreference();
 }
 
 function populateDashboardAppearance() {
@@ -233,10 +239,29 @@ function populateDashboardAppearance() {
     });
 }
 
+function syncExplorerControls(enabled) {
+    const option = $('settingsDefaultClientView').querySelector('option[value="explorer"]');
+    option.disabled = !enabled;
+    option.hidden = !enabled;
+    if (!enabled && $('settingsDefaultClientView').value === 'explorer') $('settingsDefaultClientView').value = 'overview';
+    $('settingsExplorerPageSize').disabled = !enabled;
+}
+
+function applyExplorerPreference() {
+    const enabled = dashboardPreferences.explorerEnabled;
+    $('navExplorer').style.display = enabled ? '' : 'none';
+    if (!enabled) {
+        if (explorer) resetExplorer();
+        if (currentView === 'explorer') showView('overview');
+    }
+}
+
 function populateDashboardPreferenceControls() {
     populateDashboardAppearance();
     $('settingsStatusRefresh').value = String(dashboardPreferences.statusRefreshMs);
     $('settingsScriptsRefresh').value = String(dashboardPreferences.scriptsRefreshMs);
+    $('settingsExplorerEnabled').checked = dashboardPreferences.explorerEnabled;
+    syncExplorerControls(dashboardPreferences.explorerEnabled);
     $('settingsDefaultClientView').value = dashboardPreferences.defaultClientView;
     $('settingsMaxOutputChars').value = String(dashboardPreferences.maxOutputChars);
     $('settingsRememberClient').checked = dashboardPreferences.rememberClient;
@@ -512,6 +537,7 @@ function setSidebarMode(mode) {
 }
 
 function showView(name) {
+    if (name === 'explorer' && !dashboardPreferences.explorerEnabled) name = 'overview';
     const prevView = currentView;
     currentView = name;
     allViews().forEach(v => {
@@ -2564,6 +2590,7 @@ function resetExplorer() {
 }
 
 function startExplorer() {
+    if (!dashboardPreferences.explorerEnabled) return;
     const client = clients.find(entry => entry.clientId === selectedClientId);
     if (!client || (explorer?.clientId === client.clientId && explorer.jobId === client.jobId)) return;
     resetExplorer();
@@ -5801,6 +5828,7 @@ if (document.body.classList.contains('android-manager-mode')) {
     $('settingsAppearanceTitle').textContent = 'Manager appearance';
     $('settingsAppearanceDesc').textContent = 'Personalize the Android manager. Appearance changes save automatically.';
 }
+$('settingsExplorerEnabled').addEventListener('change', () => syncExplorerControls($('settingsExplorerEnabled').checked));
 $('saveMcpPreferencesBtn').addEventListener('click', () => {
     saveDashboardPreferences({
         statusRefreshMs: $('settingsStatusRefresh').value,
@@ -5809,6 +5837,7 @@ $('saveMcpPreferencesBtn').addEventListener('click', () => {
         maxOutputChars: $('settingsMaxOutputChars').value,
         rememberClient: $('settingsRememberClient').checked,
         pauseBackground: $('settingsPauseBackground').checked,
+        explorerEnabled: $('settingsExplorerEnabled').checked,
         explorerPageSize: $('settingsExplorerPageSize').value
     }, 'MCP defaults saved');
     populateDashboardPreferenceControls();
