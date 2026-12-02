@@ -706,7 +706,7 @@ end
 local function TimedCall(fn, limit, late, ...)
     local args = table.pack(...)
     local done, expired, ok, value = false, false, false, nil
-    local thread = task.spawn(function()
+    local thread = task.defer(function()
         local ran, result = pcall(fn, table.unpack(args, 1, args.n))
         if expired then
             if ran and late then pcall(late, result) end
