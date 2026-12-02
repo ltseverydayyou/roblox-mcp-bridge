@@ -47,7 +47,7 @@ export async function GET(req: IncomingMessage, res: ServerResponse, url: URL): 
   if (!script || !script.sourceAvailable) {
     const callId = SendArbitraryDataToClient(
       "get-script-content",
-      { debugId, startLine: 1, endLine: 1, maxLines: 1 },
+      { debugId, startLine: 1, endLine: 1, maxLines: 1, deadlineAt: Date.now() + 90_000 },
       undefined,
       client.clientId
     );
@@ -84,7 +84,7 @@ export async function GET(req: IncomingMessage, res: ServerResponse, url: URL): 
       path: script.path,
       source: script.source,
       sourceAvailable: script.sourceAvailable,
-      sourceError: script.sourceError,
+      sourceError: liveLookupError || script.sourceError,
       className: script.className,
       sourceHash: script.sourceHash,
       updatedAt: script.updatedAt,

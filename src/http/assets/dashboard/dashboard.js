@@ -249,11 +249,12 @@ function syncExplorerControls(enabled) {
 
 function applyExplorerPreference() {
     const enabled = dashboardPreferences.explorerEnabled;
-    $('navExplorer').style.display = enabled ? '' : 'none';
-    if (!enabled) {
-        if (explorer) resetExplorer();
-        if (currentView === 'explorer') showView('overview');
-    }
+    $('explorerEnabled').checked = enabled;
+    $('explorerDisabledMessage').style.display = enabled ? 'none' : '';
+    $('explorerLayout').style.display = enabled ? '' : 'none';
+    $('explorerRefresh').disabled = !enabled;
+    if (!enabled && explorer) resetExplorer();
+    if (enabled && currentView === 'explorer') startExplorer();
 }
 
 function populateDashboardPreferenceControls() {
@@ -537,7 +538,6 @@ function setSidebarMode(mode) {
 }
 
 function showView(name) {
-    if (name === 'explorer' && !dashboardPreferences.explorerEnabled) name = 'overview';
     const prevView = currentView;
     currentView = name;
     allViews().forEach(v => {
@@ -561,7 +561,8 @@ function showView(name) {
     else if (name === 'scripts') { 
         targetView = viewScripts;
         viewScripts.style.display = 'block'; 
-        fetchScripts(); 
+        fetchScripts();
+        loadScriptDecompilePolicy();
         if (scriptsData.length > 0 && !scriptsViewingFile) renderScriptsBrowser();
     }
     else if (name === 'nil-instances') {
@@ -1480,24 +1481,26 @@ function updateOverview() {
 
     $('tileTransport').textContent = c.transport === 'ws' ? 'WebSocket' : 'HTTP Polling';
 
-    const sync = c.scriptSync || { mappedSources: 0, sourcesToMap: 0, hasFinishedMapping: false };
-    const mapped = Number(sync.mappedSources) || 0;
-    const processed = Number(sync.processedSources) || mapped;
-    const skipped = Number(sync.skippedSources) || Math.max(0, processed - mapped);
-    const total = Number(sync.sourcesToMap) || 0;
+    const sync = c.scriptSync || {};
     const syncDone = sync.hasFinishedMapping === true;
-    const ssv = $('scriptsSyncCount'); if (ssv) ssv.textContent = `${mapped}/${total}`;
-    
-    // Update Sync Progress
-    const syncPerc = total > 0 ? Math.round((mapped / total) * 100) : 0;
+    const mapped = Number(sync.mappedSources) || 0;
+    const total = Number(sync.total) || 0;
+    const processed = Number(sync.processed) || 0;
+    const failed = Number(sync.failed) || 0;
+    const active = sync.state === 'running' || sync.state === 'stopping';
+    const ssv = $('scriptsSyncCount'); if (ssv) ssv.textContent = total ? `${processed}/${total}` : String(mapped);
+    const syncPerc = total ? Math.min(100, Math.round(processed / total * 100)) : 0;
     const spv = $('scriptsSyncPerc'); if (spv) spv.textContent = `${syncPerc}%`;
     const spf = $('syncProgressFill'); if (spf) spf.style.width = `${syncPerc}%`;
-
     const sss = $('scriptsSyncStatus');
     if (sss) {
-        sss.textContent = syncDone ? (skipped > 0 ? 'Synced (skips)' : 'Synced') : 'Syncing';
-        sss.className = 'scripts-sync-badge' + (syncDone ? ' scripts-sync-badge--synced' : '');
+        const labels = { idle: 'Discovery only', running: 'Decompiling', stopping: 'Stopping', stopped: 'Stopped', completed: failed ? 'Finished with errors' : 'More scripts discovered', failed: 'Failed' };
+        sss.textContent = sync.hasFinishedMapping ? 'Synced' : (labels[sync.state] || 'Discovery only');
+        sss.className = 'scripts-sync-badge' + (sync.hasFinishedMapping ? ' scripts-sync-badge--synced' : '');
     }
+    $('scriptMappingStart').disabled = active || !selectedClientId || !scriptPolicyLoaded || scriptMappingBusy;
+    $('scriptMappingStop').disabled = sync.state !== 'running' || scriptMappingBusy;
+    $('scriptMappingDetail').textContent = sync.error || (total ? `${processed} processed, ${failed} failed. ${mapped} sources stored.` : `${mapped} sources stored. Start manually or open a script.`);
 
     const oss = $('overviewScriptsSynced');
     if (oss) oss.textContent = mapped;
@@ -3354,7 +3357,13 @@ document.addEventListener('keydown',event=>{
     else if(ctrl&&event.key.toLowerCase()==='u'&&node.id&&['Folder','Model'].includes(node.className)){event.preventDefault();ungroupExplorer(node);}
 });
 
-$('explorerRefresh').addEventListener('click', () => { resetExplorer(); startExplorer(); });
+$('explorerEnabled').addEventListener('change', () => {
+    saveDashboardPreferences({ explorerEnabled: $('explorerEnabled').checked });
+    $('settingsExplorerEnabled').checked = dashboardPreferences.explorerEnabled;
+    syncExplorerControls(dashboardPreferences.explorerEnabled);
+    $('settingsDefaultClientView').value = dashboardPreferences.defaultClientView;
+});
+$('explorerRefresh').addEventListener('click', () => { if (dashboardPreferences.explorerEnabled) { resetExplorer(); startExplorer(); } });
 explorerTreeFilter.addEventListener('input', searchExplorer);
 explorerPropFilter.addEventListener('input', () => {
     if (!explorer?.selected) return;
@@ -3567,6 +3576,64 @@ if (nilInstancesList) {
         openNilInstanceScript(row.dataset.debugId);
     });
 }
+
+let scriptPolicyLoaded = false;
+let scriptMappingBusy = false;
+let scriptPolicyLoading = false;
+
+async function loadScriptDecompilePolicy() {
+    if (scriptPolicyLoading) return;
+    scriptPolicyLoading = true;
+    try {
+        const res = await fetch('/api/script-mapping', { cache: 'no-store' });
+        if (!res.ok) throw new Error('Failed to load decompiler method.');
+        const data = await res.json();
+        $('scriptDecompileMethod').value = data.policy.method;
+        $('scriptDecompileHash').checked = data.policy.useHash === true;
+        scriptPolicyLoaded = true;
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        scriptPolicyLoading = false;
+        updateOverview();
+    }
+}
+
+async function scriptMappingAction(action) {
+    if (scriptMappingBusy) return;
+    if (action !== 'save' && !selectedClientId) return;
+    const clientId = selectedClientId;
+    scriptMappingBusy = true;
+    $('scriptMappingStart').disabled = true;
+    $('scriptMappingStop').disabled = true;
+    $('scriptDecompileSave').disabled = true;
+    const post = async body => {
+        const res = await fetch('/api/script-mapping', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok || data.error && !data.state) throw new Error(data.error || 'Request failed.');
+        return data;
+    };
+    try {
+        if (action === 'save' || action === 'start') {
+            await post({ action: 'save', policy: { method: $('scriptDecompileMethod').value, useHash: $('scriptDecompileHash').checked } });
+            scriptPolicyLoaded = true;
+        }
+        const result = action !== 'save' ? await post({ action, clientId }) : null;
+        showToast(action === 'save' ? 'Decompiler method saved' : action === 'start' ? (result.state === 'completed' ? 'All discovered sources already available' : 'Decompilation started') : 'Stopping after current script', 'success');
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        scriptMappingBusy = false;
+        $('scriptDecompileSave').disabled = false;
+        await updateStatus();
+    }
+}
+
+$('scriptDecompileSave').addEventListener('click', () => scriptMappingAction('save'));
+$('scriptMappingStart').addEventListener('click', () => scriptMappingAction('start'));
+$('scriptMappingStop').addEventListener('click', () => scriptMappingAction('stop'));
 
 async function fetchScripts() {
     if (!selectedClientId) return;
@@ -3929,7 +3996,7 @@ function renderScriptsBrowser() {
         const sourcePending = !sourceAvailable && s.sourceError === 'Source mapping pending.';
         const sourceStatusTitle = sourcePending ? ' title="' + escapeHtml(s.sourceError) + '"' : '';
         html += '<div class="scripts-frow scripts-frow--file' + (childNode ? ' scripts-frow--hybrid' : '') + (sourcePending ? ' scripts-frow--unavailable' : '') + '" data-debug-id="' + escapeHtml(s.debugId) + '" data-path="' + escapeHtml(s.path) + '">';
-        html += '<div class="scripts-fname">' + FILE_ICON + '<span class="scripts-fname-text">' + escapeHtml(s.name) + '</span>' + (childCount ? '<span class="scripts-fname-count">' + childCount + ' children</span>' : '') + (sourcePending ? '<span class="scripts-source-unavailable"' + sourceStatusTitle + '>mapping pending</span>' : '') + '</div>';
+        html += '<div class="scripts-fname">' + FILE_ICON + '<span class="scripts-fname-text">' + escapeHtml(s.name) + '</span>' + (childCount ? '<span class="scripts-fname-count">' + childCount + ' children</span>' : '') + (sourcePending ? '<span class="scripts-source-unavailable"' + sourceStatusTitle + '>not decompiled</span>' : '') + '</div>';
         html += '<div class="scripts-fmeta">' + (sourceAvailable ? s.lines : '—') + '</div>';
         html += '<div class="scripts-fmeta">' + (sourceAvailable ? formatBytes(s.bytes) : '—') + '</div>';
         html += '<div class="scripts-fmeta scripts-factions">';

@@ -1031,831 +1031,194 @@ local function CreateBridge()
 end
 
 
---// Ratelimiter \\--
-
-local Ratelimiter = {}
-do
-    type RatelimiterOptions = {
-        Burst: {
-            Time: number,
-            Max: number
-        },
-    
-        PeriodicInterval: number?,
-        MainCallback: ((...any) -> ...any),
-    }
-
-    Ratelimiter.__index = Ratelimiter
-
-    Ratelimiter.new = function(options: RatelimiterOptions)
-        local self = setmetatable(options, Ratelimiter)
-        self.Bucket = {}
-        self.Queue = {}
-
-        self.IsDestroyed = false
-        self.ManagerThread = nil
-        self.PeriodicThread = nil
-
-        self:SetupManagerThread()
-
-        return self
-    end
-
-    Ratelimiter.QueueOperation = function(self, ...: any)
-        if self.IsDestroyed then return end
-        table.insert(self.Queue, table.pack(...))
-    end
-
-    Ratelimiter.SetupManagerThread = function(self)
-        if self.IsDestroyed then return end
-
-        self.Bucket = {}
-        self.Queue = {}
-
-        if self.ManagerThread then
-            task.cancel(self.ManagerThread)
-            self.ManagerThread = nil
-        end
-
-        if self.PeriodicThread then
-            task.cancel(self.PeriodicThread)
-            self.PeriodicThread = nil
-        end
-
-        self.ManagerThread = task.spawn(function()
-            while not self.IsDestroyed do
-                local currentTime = tick()
-
-                --// Clean bucket (efficient rebuild instead of O(n) removal) \\--
-                if #self.Bucket > 0 then
-                    local newBucket = {}
-                    for _, time in self.Bucket do
-                        if currentTime - time < self.Burst.Time then
-                            table.insert(newBucket, time)
-                        end
-                    end
-
-                    self.Bucket = newBucket
-                end
-
-                --// Process queue \\--
-                while #self.Bucket < self.Burst.Max and #self.Queue > 0 do
-                    local taskData = table.remove(self.Queue, 1)
-                    if taskData then
-                        table.insert(self.Bucket, tick())
-
-                        task.defer(function()
-                            if self.IsDestroyed then return end
-                            self.MainCallback(table.unpack(taskData, 1, taskData.n))
-                        end)
-                    end
-                end
-
-                task.wait()
-            end
-        end)
-
-        if not self.PeriodicInterval then return end
-        self.PeriodicThread = task.spawn(function()
-            while not self.IsDestroyed do
-                self:QueueOperation()
-
-                task.wait(self.PeriodicInterval)
-            end
-        end)
-    end
-
-    Ratelimiter.Destroy = function(self)
-        if self.IsDestroyed then return end
-        self.IsDestroyed = true
-
-        if self.ManagerThread then
-            task.cancel(self.ManagerThread)
-            self.ManagerThread = nil
-        end
-
-        if self.PeriodicThread then
-            task.cancel(self.PeriodicThread)
-            self.PeriodicThread = nil
-        end
-
-        table.clear(self.Bucket)
-        table.clear(self.Queue)
-    end
-
-    Ratelimiter.Stop = Ratelimiter.Destroy
-end
-
---// Script Source Mapping \\--
-local MappedScriptIds = {}
-local QueuedScriptIds = {}
 local ScriptInstanceMap = setmetatable({}, { __mode = "v" })
-local SourcesToMap, SourcesProcessed, MappedSources = 0, 0, 0
-local HasStartedMapping = false
-local ScriptMappingFinished = false
-local ScriptSourceUploadClientId = nil
-local MappedSourceLimiter
-local ScriptDescendantAddedConnection = nil
-local UploadQueue = {}
-local UploadQueueDebugIds = {}
-local UploadQueueThread = nil
-local UploadBatchMax = 8
-local UploadFlushInterval = 0.5
-local UploadMaxAttempts = 3
-local SourceCacheLookupBatchMax = 64
-local ScriptHashTimeoutSeconds = 2
-local BytecodeTimeoutSeconds = 3
-local BuiltInDecompileTimeoutSeconds = 8
-local ServerDecompileTimeoutSeconds = 65
-local MarkScriptProcessed
-local ActiveBridge = nil
-local ScriptSourceCacheByHash = {}
-local ScriptHashByDebugId = {}
-local ScriptMappingRetryCountByDebugId = {}
-local ScriptMappingRetryScheduledByDebugId = {}
-local MaxImmediateScriptMappingRetries = 3
-local ReconcileScriptHierarchyMetadata
-local QueueScriptForMapping
-
-Owner.Cleanup = function()
-    ActiveBridge = nil
-    if Owner.MapTask then pcall(task.cancel, Owner.MapTask) end
-    if ScriptDescendantAddedConnection then pcall(function() ScriptDescendantAddedConnection:Disconnect() end) end
-    if UploadQueueThread then pcall(task.cancel, UploadQueueThread) end
-    if MappedSourceLimiter then pcall(MappedSourceLimiter.Destroy, MappedSourceLimiter) end
-end
+local ScriptSourceUploadClientId
+local ActiveBridge
+local DiscoveryConnection
+local DiscoveryEpoch = 0
+local PendingMetadata = {}
+local DecompileBusy = false
+local MaxSourceBytes = 2 * 1024 * 1024
 
 local function IsScriptMappingTransportReady(clientId)
-    return (
-        ActiveBridge ~= nil and
-        ActiveBridge.Connected == true and
-        ActiveBridge.ClientId ~= nil and
-        ActiveBridge.ClientId == clientId
-    )
+    return Owner.Running and ActiveBridge and ActiveBridge.Connected and ActiveBridge.ClientId == clientId
 end
 
-local function UploadScriptSourceBatch(clientId, scripts, hasFinishedMapping)
-    if not clientId then return false end
-    if not IsScriptMappingTransportReady(clientId) then return false end
-
+local function UploadScriptSourceBatch(clientId, scripts)
+    if not clientId or not IsScriptMappingTransportReady(clientId) then return false end
     local response = BridgeRequest({
         Url = "http://" .. BridgeURL .. "/script-sources",
         Method = "POST",
-        Headers = {
-            ["Content-Type"] = "application/json"
-        },
-        Body = HttpService:JSONEncode({
-            clientId = clientId,
-            scripts = scripts or {},
-            hasFinishedMapping = hasFinishedMapping,
-            sourcesToMap = SourcesToMap,
-            processedSources = SourcesProcessed,
-            skippedSources = math.max(0, SourcesProcessed - MappedSources),
-        })
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = HttpService:JSONEncode({ clientId = clientId, scripts = scripts }),
     })
-
-    return response and GetResponseStatus(response) == 200
+    return GetResponseStatus(response) == 200
 end
 
-local function PublishScriptMappingStatus(hasFinishedMapping)
-    if hasFinishedMapping ~= nil then
-        ScriptMappingFinished = hasFinishedMapping
-    end
-
-    return UploadScriptSourceBatch(ScriptSourceUploadClientId, {}, ScriptMappingFinished)
+local function IsVisibleScript(script)
+    return script:IsA("LuaSourceContainer") and not (
+        script.RobloxLocked or script:IsDescendantOf(CoreGui) or
+        script:IsDescendantOf(CorePackages) or script:IsDescendantOf(ScriptContext)
+    )
 end
 
-local function StartUploadQueue()
-    if UploadQueueThread then return end
-
-    UploadQueueThread = task.spawn(function()
-        while Owner.Running do
-            if #UploadQueue == 0 or not IsScriptMappingTransportReady(ScriptSourceUploadClientId) then
-                task.wait(UploadFlushInterval)
-                continue
-            end
-
-            local batch = {}
-            local uploadedItems = {}
-            while #UploadQueue > 0 and #batch < UploadBatchMax do
-                local item = table.remove(UploadQueue, 1)
-                table.insert(batch, item)
-                table.insert(uploadedItems, item)
-                UploadQueueDebugIds[item.debugId] = nil
-            end
-
-            local uploaded = UploadScriptSourceBatch(ScriptSourceUploadClientId, batch, false)
-            if uploaded then
-                for _, item in uploadedItems do
-                    MarkScriptProcessed(item.debugId, item.sourceAvailable ~= false)
-                end
-            else
-                for idx = #batch, 1, -1 do
-                    local item = batch[idx]
-                    item.attempts = (item.attempts or 0) + 1
-                    if item.attempts >= UploadMaxAttempts then
-                        MarkScriptProcessed(item.debugId, false)
-                    else
-                        UploadQueueDebugIds[item.debugId] = item.debugId
-                        table.insert(UploadQueue, 1, item)
-                    end
-                end
-                task.wait(1)
-            end
-
-            task.wait()
-        end
-    end)
+local function IsSourceCandidate(script)
+    return IsVisibleScript(script) and not (
+        script:IsA("Script") and script.RunContext ~= Enum.RunContext.Client
+    )
 end
 
-local function RunWithTimeout(timeoutSeconds, callback)
-    local completed = false
-    local success = false
-    local result = nil
-
-    local worker = task.spawn(function()
-        success, result = pcall(callback)
-        completed = true
-    end)
-
-    local deadline = os.clock() + timeoutSeconds
-    while not completed and os.clock() < deadline do
-        task.wait(0.05)
-    end
-
-    if not completed then
-        pcall(task.cancel, worker)
-        return false, "Timed out after " .. tostring(timeoutSeconds) .. "s."
-    end
-
-    if not success then
-        return false, result
-    end
-
-    return true, result
-end
-
-local function RememberScriptSourceForHash(scriptHash, source)
-    if type(scriptHash) ~= "string" or scriptHash == "" then return false end
-    if type(source) ~= "string" or source == "" then return false end
-
-    ScriptSourceCacheByHash[scriptHash] = source
-    return true
-end
-
-local function ReadScriptHash(script)
-    if type(GetScriptHash) ~= "function" then return nil end
-
-    local success, result = RunWithTimeout(ScriptHashTimeoutSeconds, function()
-        return GetScriptHash(script)
-    end)
-
-    if not success or type(result) ~= "string" or result == "" then
-        return nil
-    end
-
-    return result
-end
-
-local function GetScriptHashForInstance(script)
-    local debugId = script:GetDebugId()
-    if ScriptHashByDebugId[debugId] ~= nil then
-        return ScriptHashByDebugId[debugId] or nil
-    end
-
-    local scriptHash = ReadScriptHash(script)
-    ScriptHashByDebugId[debugId] = scriptHash or false
-    return scriptHash
-end
-
-local function FetchCachedScriptSourceBatch(clientId, hashesToFetch)
-    if #hashesToFetch == 0 then return end
-
-    local ok, response = pcall(ExecutorRequest, {
-        Url = "http://" .. BridgeURL .. "/script-source-cache",
-        Method = "POST",
-        Headers = {
-            ["Content-Type"] = "application/json",
-            ["Accept"] = "application/json",
-        },
-        Body = HttpService:JSONEncode({
-            clientId = clientId,
-            hashes = hashesToFetch,
-        }),
-    })
-
-    local responseBody = GetResponseBody(response)
-    if not ok or type(response) ~= "table" or GetResponseStatus(response) ~= 200 or type(responseBody) ~= "string" then
-        return
-    end
-
-    local decodedOk, decoded = pcall(function()
-        return HttpService:JSONDecode(responseBody)
-    end)
-    if not decodedOk or type(decoded) ~= "table" or type(decoded.sources) ~= "table" then
-        return
-    end
-
-    for _, item in ipairs(decoded.sources) do
-        if type(item) == "table" then
-            RememberScriptSourceForHash(item.scriptHash, item.source)
-        end
-    end
-end
-
-local function FetchCachedScriptSources(clientId, scriptHashes)
-    if type(ExecutorRequest) ~= "function" then return end
-    if type(clientId) ~= "string" or clientId == "" then return end
-    if type(scriptHashes) ~= "table" then return end
-
-    local hashesToFetch = {}
-    local seen = {}
-    local function flush()
-        FetchCachedScriptSourceBatch(clientId, hashesToFetch)
-        table.clear(hashesToFetch)
-    end
-
-    for _, scriptHash in ipairs(scriptHashes) do
-        if type(scriptHash) == "string" and scriptHash ~= "" and not ScriptSourceCacheByHash[scriptHash] and not seen[scriptHash] then
-            seen[scriptHash] = true
-            table.insert(hashesToFetch, scriptHash)
-            if #hashesToFetch >= SourceCacheLookupBatchMax then
-                flush()
-            end
-        end
-    end
-
-    flush()
-end
-
-local function ReadScriptBytecode(script)
-    local success, bytecode = RunWithTimeout(BytecodeTimeoutSeconds, function()
-        return getscriptbytecode(script)
-    end)
-    if not success or bytecode == nil then
-        return false, bytecode or "Failed to read script bytecode."
-    end
-    return true, bytecode
-end
-
-local function TryBuiltInDecompile(script)
-    if type(BuiltInDecompile) ~= "function" then return nil end
-
-    local startedAt = os.clock()
-    local success, source = RunWithTimeout(BuiltInDecompileTimeoutSeconds, function()
-        return BuiltInDecompile(script)
-    end)
-    local latencyMs = math.floor((os.clock() - startedAt) * 1000)
-    if not success or type(source) ~= "string" or source == "" then
-        return nil
-    end
-
-    return StripDecompilerBanner(source), latencyMs
-end
-
-local function RequestServerDecompile(bytecode, options)
-    if type(ExecutorRequest) ~= "function" then
-        return nil, "executor HTTP request function is unavailable"
-    end
-
-    options = if type(options) == "table" then options else {}
-    local body = {
-        clientId = ScriptSourceUploadClientId,
-        bytecode = base64_encode(bytecode),
-        builtinAvailable = type(BuiltInDecompile) == "function",
-    }
-    if type(options.builtinSource) == "string" then
-        body.builtinSource = options.builtinSource
-    end
-    if type(options.builtinLatencyMs) == "number" then
-        body.builtinLatencyMs = options.builtinLatencyMs
-    end
-    if type(options.requestedProvider) == "string" then
-        body.requestedProvider = options.requestedProvider
-    end
-    if type(options.disabledProviders) == "table" then
-        body.disabledProviders = options.disabledProviders
-    end
-
-    local success, response = RunWithTimeout(ServerDecompileTimeoutSeconds, function()
-        return ExecutorRequest({
-            Url = "http://" .. BridgeURL .. "/decompile",
-            Method = "POST",
-            Headers = {
-                ["Content-Type"] = "application/json",
-                ["Accept"] = "application/json",
-            },
-            Body = HttpService:JSONEncode(body),
-        })
-    end)
-    if not success then
-        return nil, tostring(response)
-    end
-
-    local responseBody = GetResponseBody(response)
-    if type(response) ~= "table" or type(responseBody) ~= "string" then
-        return nil, "Decompile server returned no response body."
-    end
-
-    local decodedOk, decoded = pcall(function()
-        return HttpService:JSONDecode(responseBody)
-    end)
-    if not decodedOk or type(decoded) ~= "table" then
-        return nil, "Decompile server returned invalid JSON."
-    end
-
-    if decoded.ok == true and type(decoded.source) == "string" and decoded.source ~= "" then
-        return StripDecompilerBanner(decoded.source)
-    end
-    if decoded.needsBuiltin == true and decoded.providerId == "builtin" then
-        return nil, nil, true, false
-    end
-
-    local preventBuiltinFallback = decoded.preventBuiltinFallback == true
-    if type(decoded.error) == "string" and decoded.error ~= "" then
-        return nil, decoded.error, false, preventBuiltinFallback
-    end
-    if type(decoded.attempts) == "table" then
-        return nil, table.concat(decoded.attempts, "\n\n"), false, preventBuiltinFallback
-    end
-
-    return nil, "Decompile server failed without a detailed error.", false, preventBuiltinFallback
-end
-
-local function PrepareScriptForMapping(script, fetchCache)
-    local debugId = script:GetDebugId()
-    local scriptHash = GetScriptHashForInstance(script)
-    if fetchCache and scriptHash then
-        FetchCachedScriptSources(ScriptSourceUploadClientId, { scriptHash })
-    end
-
-    local cachedSource = scriptHash and ScriptSourceCacheByHash[scriptHash] or nil
-    if cachedSource then
-        return {
-            debugId = debugId,
-            scriptHash = scriptHash,
-            source = cachedSource,
-        }
-    end
-
-    local okBytecode, bytecodeOrError = ReadScriptBytecode(script)
-    if not okBytecode then
-        return nil, bytecodeOrError
-    end
-
+local function ScriptMetadataEntry(script)
+    local id = script:GetDebugId()
+    ScriptInstanceMap[id] = script
     return {
-        debugId = debugId,
-        scriptHash = scriptHash,
-        bytecode = bytecodeOrError,
-    }
-end
-
-local function DecompileScriptSource(script, prepared)
-    local prepareError
-    if not prepared then
-        prepared, prepareError = PrepareScriptForMapping(script, true)
-    end
-    if not prepared then
-        local builtinSource = TryBuiltInDecompile(script)
-        if builtinSource then
-            return builtinSource, nil, GetScriptHashForInstance(script)
-        end
-        return nil, prepareError or "Failed to prepare script for decompile."
-    end
-
-    if type(prepared.source) == "string" and prepared.source ~= "" then
-        return prepared.source, nil, prepared.scriptHash
-    end
-    if type(prepared.bytecode) ~= "string" then
-        return nil, "Prepared script is missing bytecode.", prepared.scriptHash
-    end
-
-    local source, errorMessage, needsBuiltin, preventBuiltinFallback = RequestServerDecompile(prepared.bytecode)
-    if not source and not preventBuiltinFallback then
-        local builtinSource, builtinLatencyMs = TryBuiltInDecompile(script)
-        if builtinSource then
-            local normalizedSource = RequestServerDecompile(prepared.bytecode, {
-                requestedProvider = "builtin",
-                builtinSource = builtinSource,
-                builtinLatencyMs = builtinLatencyMs,
-            })
-            source = normalizedSource or builtinSource
-            errorMessage = nil
-        elseif needsBuiltin then
-            source, errorMessage = RequestServerDecompile(prepared.bytecode, {
-                disabledProviders = { "builtin" },
-            })
-        end
-    end
-    if not source then
-        return nil, errorMessage, prepared.scriptHash
-    end
-
-    if prepared.scriptHash then
-        RememberScriptSourceForHash(prepared.scriptHash, source)
-    end
-    return source, nil, prepared.scriptHash
-end
-
-MarkScriptProcessed = function(debugId, uploaded)
-    if MappedScriptIds[debugId] then return end
-
-    QueuedScriptIds[debugId] = nil
-    SourcesProcessed += 1
-
-    if uploaded then
-        MappedScriptIds[debugId] = true
-        ScriptMappingRetryCountByDebugId[debugId] = nil
-        ScriptMappingRetryScheduledByDebugId[debugId] = nil
-        MappedSources += 1
-    else
-        local retryCount = (ScriptMappingRetryCountByDebugId[debugId] or 0) + 1
-        ScriptMappingRetryCountByDebugId[debugId] = retryCount
-
-        if retryCount <= MaxImmediateScriptMappingRetries and not ScriptMappingRetryScheduledByDebugId[debugId] then
-            ScriptMappingRetryScheduledByDebugId[debugId] = true
-            local retryDelay = math.min(8, 2 ^ (retryCount - 1))
-            task.delay(retryDelay, function()
-                ScriptMappingRetryScheduledByDebugId[debugId] = nil
-                if MappedScriptIds[debugId] or QueuedScriptIds[debugId] then return end
-                if not IsScriptMappingTransportReady(ScriptSourceUploadClientId) then return end
-
-                local script = ScriptInstanceMap[debugId]
-                if not script then return end
-
-                local ok, isScript = pcall(function()
-                    return script:IsA("LuaSourceContainer")
-                end)
-                if not ok or not isScript then return end
-
-                QueueScriptForMapping(script)
-            end)
-        end
-    end
-
-    if SourcesProcessed >= SourcesToMap then
-        PublishScriptMappingStatus(true)
-        if ReconcileScriptHierarchyMetadata then
-            task.delay(0.5, ReconcileScriptHierarchyMetadata, ScriptSourceUploadClientId)
-        end
-    end
-end
-
-local function MapScriptSource(script, prepared)
-    local debugId = script:GetDebugId()
-    if MappedScriptIds[debugId] then return end
-    if not IsScriptMappingTransportReady(ScriptSourceUploadClientId) then return end
-
-    local source, sourceError, scriptHash = DecompileScriptSource(script, prepared)
-
-    ScriptInstanceMap[debugId] = script
-    script.Destroying:Once(function()
-        ScriptInstanceMap[debugId] = nil
-    end)
-
-    if UploadQueueDebugIds[debugId] then return end
-    UploadQueueDebugIds[debugId] = debugId
-    table.insert(UploadQueue, {
-        debugId = debugId,
-        path = script:GetFullName(),
-        className = script.ClassName,
-        source = source or "",
-        sourceAvailable = source ~= nil,
-        sourceError = source and nil or tostring(sourceError or "Source could not be decompiled."),
-        scriptHash = scriptHash,
-        attempts = 0,
-    })
-end
-
-MappedSourceLimiter = Ratelimiter.new({
-    Burst = {
-        Time = 0.5,
-        Max = 4,
-    },
-
-    MainCallback = MapScriptSource
-})
-MappedSourceLimiter:SetupManagerThread()
-
-local function GetScriptByDebugId(debugId)
-    local CachedInstance = ScriptInstanceMap[debugId]
-    if CachedInstance then
-        return CachedInstance
-    end
-
-    local CachedByDebugId = InstanceByDebugId[debugId]
-    if CachedByDebugId then
-        local ok, isScript = pcall(function() return CachedByDebugId:IsA("LuaSourceContainer") end)
-        if ok and isScript then
-            ScriptInstanceMap[debugId] = CachedByDebugId
-            return CachedByDebugId
-        end
-    end
-
-    for _, script in game:QueryDescendants("LuaSourceContainer") do
-        if script:IsA("Script") and script.RunContext == Enum.RunContext.Server then continue end
-        if script:GetDebugId() ~= debugId then continue end
-        
-        ScriptInstanceMap[debugId] = script
-        return script
-    end
-
-    return nil
-end
-
-local function IsCandidateScriptForMapping(script)
-    local IsRobloxScript = (
-        script.RobloxLocked or
-        script:IsDescendantOf(CoreGui) or
-        script:IsDescendantOf(CorePackages) or
-        script:IsDescendantOf(ScriptContext)
-    )
-    if IsRobloxScript then return false end
-
-    local IsServerScript = (
-        script:IsA("Script") and (
-            script.RunContext == Enum.RunContext.Server or
-            script.RunContext == Enum.RunContext.Legacy
-        )
-    )
-    if IsServerScript then return false end
-
-    local debugId = script:GetDebugId()
-    local IsAlreadyMapped = MappedScriptIds[debugId]
-    if IsAlreadyMapped then return false end
-
-    local IsAlreadyQueued = QueuedScriptIds[debugId]
-    if IsAlreadyQueued then return false end
-
-    if ScriptMappingRetryScheduledByDebugId[debugId] then return false end
-    if (ScriptMappingRetryCountByDebugId[debugId] or 0) > MaxImmediateScriptMappingRetries then return false end
-
-    return true
-end
-
-local function IsVisibleScriptForHierarchy(script)
-    return not (
-        script.RobloxLocked or
-        script:IsDescendantOf(CoreGui) or
-        script:IsDescendantOf(CorePackages) or
-        script:IsDescendantOf(ScriptContext)
-    )
-end
-
-local function ScriptMetadataEntry(script, sourceError)
-    return {
-        debugId = script:GetDebugId(),
+        debugId = id,
         path = script:GetFullName(),
         className = script.ClassName,
         sourceAvailable = false,
-        sourceError = sourceError or "Source mapping pending.",
+        sourceError = IsSourceCandidate(script) and "Source mapping pending." or "Source is unavailable in the current client context.",
     }
 end
 
-local function UploadScriptMetadata(clientId, scripts)
-    local function uploadWithRetry(batch)
-        for attempt = 1, UploadMaxAttempts do
-            if UploadScriptSourceBatch(clientId, batch, false) then
-                return true
-            end
-            if attempt < UploadMaxAttempts then
-                task.wait(0.25 * attempt)
-            end
-        end
-        return false
-    end
-
-    local batch = {}
-    for _, script in scripts do
-        local sourceError = IsCandidateScriptForMapping(script)
-            and "Source mapping pending."
-            or "Source is unavailable in the current client context."
-        table.insert(batch, ScriptMetadataEntry(script, sourceError))
-        if #batch >= 64 then
-            uploadWithRetry(batch)
-            table.clear(batch)
-        end
-    end
-    if #batch > 0 then uploadWithRetry(batch) end
+local function StopDiscovery()
+    DiscoveryEpoch += 1
+    if DiscoveryConnection then DiscoveryConnection:Disconnect() DiscoveryConnection = nil end
+    PendingMetadata = {}
 end
 
-ReconcileScriptHierarchyMetadata = function(clientId)
-    if not IsScriptMappingTransportReady(clientId) then return end
+Owner.Cleanup = function()
+    StopDiscovery()
+    ActiveBridge = nil
+end
 
-    local visibleScripts = {}
+local function StartScriptDiscovery(clientId)
+    StopDiscovery()
+    local epoch = DiscoveryEpoch
+    local pending = PendingMetadata
+    DiscoveryConnection = game.DescendantAdded:Connect(function(script)
+        if script:IsA("LuaSourceContainer") then pending[script] = true end
+    end)
+
     for _, script in game:QueryDescendants("LuaSourceContainer") do
-        if script:IsA("LuaSourceContainer") and IsVisibleScriptForHierarchy(script) then
-            table.insert(visibleScripts, script)
-        end
+        pending[script] = true
     end
 
-    UploadScriptMetadata(clientId, visibleScripts)
-
-    for _, script in visibleScripts do
-        if IsCandidateScriptForMapping(script) then
-            QueueScriptForMapping(script)
+    while epoch == DiscoveryEpoch and IsScriptMappingTransportReady(clientId) do
+        local batch, items = {}, {}
+        for script in pending do
+            pending[script] = nil
+            local ok, entry = pcall(function()
+                if IsVisibleScript(script) then return ScriptMetadataEntry(script) end
+            end)
+            if ok and entry then
+                table.insert(batch, entry)
+                table.insert(items, script)
+                if #batch >= 64 then break end
+            end
+        end
+        if #batch > 0 and not UploadScriptSourceBatch(clientId, batch) then
+            for _, script in items do pending[script] = true end
+            task.wait(1)
+        else
+            task.wait(0.25)
         end
     end
-
-    PublishScriptMappingStatus(ScriptMappingFinished)
 end
 
-QueueScriptForMapping = function(script, prepared)
-    if not IsScriptMappingTransportReady(ScriptSourceUploadClientId) then return end
-
-    local debugId = script:GetDebugId()
-    if MappedScriptIds[debugId] or QueuedScriptIds[debugId] then return end
-
-    QueuedScriptIds[debugId] = true
-    SourcesToMap += 1
-    ScriptMappingFinished = false
-    PublishScriptMappingStatus(false)
-    MappedSourceLimiter:QueueOperation(script, prepared)
-end
-
-local function StartScriptMapping(clientId)
-    if HasStartedMapping then return end
-    if not IsScriptMappingTransportReady(clientId) then return end
-
-    HasStartedMapping = true
-    ScriptSourceUploadClientId = clientId
-
-    ScriptDescendantAddedConnection = game.DescendantAdded:Connect(function(script)
-        if not script:IsA("LuaSourceContainer") then
-            return
+local function GetScriptByDebugId(debugId)
+    local cached = ScriptInstanceMap[debugId] or InstanceByDebugId[debugId]
+    if cached and cached:IsA("LuaSourceContainer") then return cached end
+    for _, script in game:QueryDescendants("LuaSourceContainer") do
+        if script:GetDebugId() == debugId then
+            ScriptInstanceMap[debugId] = script
+            return script
         end
+    end
+end
 
-        if not IsVisibleScriptForHierarchy(script) then return end
-        UploadScriptSourceBatch(clientId, { ScriptMetadataEntry(script) }, false)
-        if not IsCandidateScriptForMapping(script) then return end
-        QueueScriptForMapping(script)
-    end)
+local function FetchCachedSource(clientId, hash)
+    if not hash then return nil end
+    local result = BridgeRequest({
+        Url = "http://" .. BridgeURL .. "/script-source-cache",
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = HttpService:JSONEncode({ clientId = clientId, hashes = { hash } }),
+    })
+    if GetResponseStatus(result) ~= 200 then return nil end
+    local ok, data = pcall(HttpService.JSONDecode, HttpService, GetResponseBody(result) or "")
+    if ok and type(data) == "table" then
+        for _, item in data.scripts or data.sources or {} do
+            if item.scriptHash == hash and type(item.source) == "string" then return item.source end
+        end
+    end
+end
 
-    local CategoriesToMap = {
-        game:QueryDescendants("LuaSourceContainer"),
-    }
+local function DecompileScriptSource(script, policy)
+    if DecompileBusy then return nil, "DECOMPILER_BUSY: another script is being decompiled." end
+    if not script:IsA("LuaSourceContainer") or (script:IsA("Script") and script.RunContext == Enum.RunContext.Server) then
+        return nil, "Source is unavailable in the current client context."
+    end
+    policy = type(policy) == "table" and policy or {}
+    local method = policy.method or "builtin"
+    if method ~= "builtin" and method ~= "bytecode" and method ~= "auto" then return nil, "Invalid decompile method." end
+    DecompileBusy = true
 
-    --// Map script sources \\--
-    task.spawn(function()
-        if not IsScriptMappingTransportReady(clientId) then return end
-
-        local VisibleScripts = {}
-        local CandidateScripts = {}
-        for _, category in CategoriesToMap do
-            for _, script in category do
-                if not script:IsA("LuaSourceContainer") then continue end
-                if not IsVisibleScriptForHierarchy(script) then continue end
-                table.insert(VisibleScripts, script)
-                if not IsCandidateScriptForMapping(script) then continue end
-
-                table.insert(CandidateScripts, script)
+    local ok, source, err, hash = pcall(function()
+        local scriptHash
+        if policy.useHash == true and GetScriptHash then
+            local got, value = pcall(GetScriptHash, script)
+            if got and type(value) == "string" and #value > 0 and #value <= 512 then
+                scriptHash = value
+                local cached = FetchCachedSource(ScriptSourceUploadClientId, scriptHash)
+                if cached and #cached <= MaxSourceBytes then return cached, nil, scriptHash end
             end
         end
 
-        UploadScriptMetadata(clientId, VisibleScripts)
-
-        for _, script in ipairs(CandidateScripts) do
-            QueuedScriptIds[script:GetDebugId()] = true
+        local builtinError
+        if method == "builtin" or method == "auto" then
+            if BuiltInDecompile then
+                local success, value = pcall(BuiltInDecompile, script)
+                if success and type(value) == "string" and #value > 0 then
+                    if #value > MaxSourceBytes then return nil, "Source exceeds the 2 MiB limit." end
+                    return StripDecompilerBanner(value), nil, scriptHash
+                end
+                builtinError = tostring(value or "Built-in decompiler returned no source.")
+            else
+                builtinError = "Executor does not provide decompile()."
+            end
+            if method == "builtin" then return nil, builtinError end
         end
 
-        SourcesToMap += #CandidateScripts
-        PublishScriptMappingStatus(false)
-
-        for idx, script in CandidateScripts do
-            task.defer(MappedSourceLimiter.QueueOperation, MappedSourceLimiter, script)
-            if idx % 250 == 0 then task.wait(0.1) end
+        local success, bytecode = pcall(getscriptbytecode, script)
+        if not success or type(bytecode) ~= "string" or #bytecode == 0 then
+            return nil, tostring(bytecode or "Bytecode unavailable.")
         end
+        if #bytecode > MaxSourceBytes then return nil, "Bytecode exceeds the 2 MiB limit." end
+        if type(ExecutorRequest) ~= "function" then return nil, "Executor HTTP API unavailable." end
 
-        if SourcesToMap == 0 then
-            PublishScriptMappingStatus(true)
+        local body = HttpService:JSONEncode({
+            clientId = ScriptSourceUploadClientId,
+            bytecode = base64_encode(bytecode),
+            builtinAvailable = false,
+            disabledProviders = { "builtin" },
+        })
+        local response = ExecutorRequest({
+            Url = "http://" .. BridgeURL .. "/decompile",
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = body,
+        })
+        local decoded = HttpService:JSONDecode(GetResponseBody(response) or "{}")
+        if decoded.ok == true and type(decoded.source) == "string" and #decoded.source > 0 then
+            if #decoded.source > MaxSourceBytes then return nil, "Source exceeds the 2 MiB limit." end
+            return StripDecompilerBanner(decoded.source), nil, scriptHash
         end
+        return nil, decoded.error or "Configured bytecode providers returned no source."
     end)
-end
 
-local function ResetScriptMappingState(clientId)
-    MappedScriptIds = {}
-    QueuedScriptIds = {}
-    SourcesToMap = 0
-    SourcesProcessed = 0
-    MappedSources = 0
-    HasStartedMapping = false
-    ScriptMappingFinished = false
-    ScriptSourceUploadClientId = clientId
-    ScriptHashByDebugId = {}
-    ScriptMappingRetryCountByDebugId = {}
-    ScriptMappingRetryScheduledByDebugId = {}
-
-    if ScriptDescendantAddedConnection then
-        ScriptDescendantAddedConnection:Disconnect()
-        ScriptDescendantAddedConnection = nil
-    end
-
-    if MappedSourceLimiter then
-        MappedSourceLimiter:SetupManagerThread()
-    end
-
-    table.clear(UploadQueue)
-    table.clear(UploadQueueDebugIds)
+    DecompileBusy = false
+    if not ok then return nil, tostring(source) end
+    return source, err, hash
 end
 
 local PreviousAgent = getgenv().MCP_AgentRuntime
@@ -2023,6 +1386,10 @@ Owner.Bridge = Bridge
         return dataOutput
     end)
 
+    Bridge:BindToType("get-script-mapping-state", function()
+        return { automatic = false, decompileBusy = DecompileBusy }
+    end)
+
     Bridge:BindToTypeRaw("get-script-content", function(data)
         local source
         local scriptInstance
@@ -2040,24 +1407,24 @@ Owner.Bridge = Bridge
             assert(not (scriptInstance:IsA("Script") and scriptInstance.RunContext == Enum.RunContext.Server), "Script instance is a Server Script.")
         end
 
-        local scriptHash
-        source, _, scriptHash = DecompileScriptSource(scriptInstance)
-        assert(source, "Failed to decompile script.")
+        local uploadClientId = ScriptSourceUploadClientId
+        local scriptHash, sourceError
+        source, sourceError, scriptHash = DecompileScriptSource(scriptInstance, data.decompilePolicy)
+        assert(source, sourceError or "Failed to decompile script.")
 
         local debugId = scriptInstance:GetDebugId()
-        if ScriptSourceUploadClientId and not MappedScriptIds[debugId] then
-            local uploaded = UploadScriptSourceBatch(ScriptSourceUploadClientId, {
+        if uploadClientId then
+            assert(uploadClientId == ScriptSourceUploadClientId, "Client changed during decompilation.")
+            local uploaded = UploadScriptSourceBatch(uploadClientId, {
                 {
                     debugId = debugId,
                     path = scriptInstance:GetFullName(),
+                    className = scriptInstance.ClassName,
                     source = source,
                     scriptHash = scriptHash,
                 }
-            }, ScriptMappingFinished)
-
-            if uploaded then
-                MappedScriptIds[debugId] = true
-            end
+            })
+            assert(uploaded, "Failed to upload decompiled source.")
         end
 
         --// Line range support with bounded default preview \\--
@@ -4388,23 +3755,15 @@ Owner.Bridge = Bridge
             local clientId = Bridge.ClientId
             ActiveBridge = Bridge
             local epoch = Bridge.Epoch
+            ScriptSourceUploadClientId = clientId
             Owner.MapTask = task.defer(function()
                 if Bridge.Epoch ~= epoch or not Bridge:IsRunning() then return end
-                local mapped, err = pcall(function()
-                    StartUploadQueue()
-                    if ScriptSourceUploadClientId ~= clientId then ResetScriptMappingState(clientId) end
-                    if not getgenv().DisableInitialScriptDecompMapping then
-                        StartScriptMapping(clientId)
-                    else
-                        HasStartedMapping = true
-                        ScriptSourceUploadClientId = clientId
-                        PublishScriptMappingStatus(true)
-                    end
-                end)
-                if not mapped then Notify("Script mapping failed: " .. tostring(err)) end
+                local discovered, err = pcall(StartScriptDiscovery, clientId)
+                if not discovered then Notify("Script discovery failed: " .. tostring(err)) end
             end)
             delay = 0.5
             Bridge:WaitForDisconnect()
+            StopDiscovery()
         else
             Notify("Reconnecting: " .. tostring(err))
         end

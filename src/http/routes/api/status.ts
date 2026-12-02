@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { relayClients } from "../../../bridge/handlers/shared/communication.js";
+import { getScriptMappingStatus } from "../../../bridge/handlers/shared/script-mapping.js";
 import { getActiveClients } from "../../../bridge/handlers/shared/registry.js";
 import { getScriptSourceIndex } from "../../../bridge/handlers/shared/script-source-store.js";
 import { loadSemanticSettings, validateSemanticSettings } from "../../../semantic/settings.js";
@@ -51,6 +52,7 @@ export async function GET(_req: IncomingMessage, res: ServerResponse): Promise<v
           platform: c.platform,
           transport: c.transport,
           scriptSync: {
+            ...getScriptMappingStatus(c.clientId),
             hasFinishedMapping: scriptIndex.hasFinishedMapping,
             mappedSources: scriptIndex.mappedSources,
             processedSources: scriptIndex.processedSources,

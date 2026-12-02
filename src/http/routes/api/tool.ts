@@ -255,6 +255,7 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       const scriptProxyMatch = (scriptPath ?? scriptGetterSource ?? "").match(/^<ScriptProxy: (.+)>$/);
 
       // Try server-side index first
+      let discoveredId: string | undefined;
       if (scriptPath) {
         const index = getScriptSourceIndex({
           clientId: target.clientId,
@@ -263,9 +264,10 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
         });
 
         const stored = index.scripts.find((s) =>
-          scriptProxyMatch ? s.debugId === scriptProxyMatch[1] : s.path === scriptPath
+          scriptProxyMatch ? s.debugId === scriptProxyMatch[1] : (s.path === scriptPath || "game." + s.path === scriptPath)
         );
 
+        discoveredId = stored?.debugId;
         if (stored?.sourceAvailable) {
           return jsonOk(res, {
             result: resultText(
@@ -278,8 +280,9 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
       }
 
       // Fall back to dispatching to Roblox client
-      const data: Record<string, unknown> = scriptProxyMatch
-        ? { debugId: scriptProxyMatch[1], startLine, endLine, maxLines }
+      const debugId = scriptProxyMatch?.[1] || discoveredId;
+      const data: Record<string, unknown> = debugId
+        ? { debugId, startLine, endLine, maxLines }
         : {
             source: scriptGetterSource === undefined ? `return ${scriptPath}` : scriptGetterSource,
             startLine,
@@ -287,10 +290,10 @@ export async function POST(req: IncomingMessage, res: ServerResponse): Promise<v
             maxLines,
           };
 
-      const callId = SendArbitraryDataToClient("get-script-content", data, undefined, target.clientId);
+      const callId = SendArbitraryDataToClient("get-script-content", { ...data, deadlineAt: Date.now() + 90_000 }, undefined, target.clientId);
       if (!callId) return jsonErr(res, "Failed to dispatch to client.");
       if (callId === "INVALID_CLIENT") return jsonErr(res, "Invalid client.");
-      const response = await GetResponseOfIdFromClient(callId, 15000);
+      const response = await GetResponseOfIdFromClient(callId, 90_000);
       if (response.error) return jsonErr(res, response.error);
       return jsonOk(res, {
         result: resultText(

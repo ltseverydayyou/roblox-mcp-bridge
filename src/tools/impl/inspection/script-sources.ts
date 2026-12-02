@@ -40,8 +40,8 @@ export function fetchScriptSearchIndex(
     return {
       ok: false,
       response: toolTextResponse(
-        "The MCP server is still receiving script sources from the Roblox client " +
-          `(${index.processedSources}/${index.sourcesToMap} processed, ${index.mappedSources} uploaded). Please try again later.`,
+        "Full script mapping has not completed. Start decompilation from the Scripts dashboard, or use get-script-content for individual scripts. " +
+          `(${index.processedSources}/${index.sourcesToMap} processed, ${index.mappedSources} uploaded).`,
         {},
         true
       ),

@@ -50,7 +50,7 @@ function findStoredScript(
     return scripts.find((script) => script.debugId === debugId);
   }
 
-  return scripts.find((script) => script.path === scriptPath);
+  return scripts.find((script) => (script.path === scriptPath || "game." + script.path === scriptPath));
 }
 
 export default function register(server: McpServer): void {
@@ -59,7 +59,7 @@ export default function register(server: McpServer): void {
     {
       title: "Get the content of a script in the Roblox Game Client",
       description:
-        "Get decompiled source for a Roblox script by path, script proxy, or getter code. Use startLine/endLine for a focused range when the full script is large.",
+        "Get decompiled source on demand using the owner-configured decompiler method, by path, script proxy, or getter code. Use startLine/endLine for a focused range when the full script is large.",
       inputSchema: z.object({
         scriptGetterSource: z
           .string()
@@ -103,7 +103,7 @@ export default function register(server: McpServer): void {
           ...(endLine !== undefined ? { endLine } : {}),
           maxLines,
           maxOutputChars,
-        }, 60000, {
+        }, 95_000, {
           maxOutputChars,
           truncationHint: "Rerun get-script-content with startLine/endLine or a smaller maxLines value.",
         });
@@ -117,6 +117,7 @@ export default function register(server: McpServer): void {
 
       const scriptProxyMatch = (scriptPath ?? scriptGetterSource ?? "").match(/^<ScriptProxy: (.+)>$/);
 
+      let discoveredId: string | undefined;
       if (scriptPath !== undefined) {
         const indexResult = fetchScriptSearchIndex({ allowIncomplete: true });
         if (indexResult.ok) {
@@ -126,7 +127,8 @@ export default function register(server: McpServer): void {
             scriptProxyMatch?.[1]
           );
 
-          if (storedScript) {
+          discoveredId = storedScript?.debugId;
+          if (storedScript?.sourceAvailable) {
             return toolTextResponse(
               clientStampPrefix() +
                 formatSourceRange(storedScript.source, startLine, endLine, maxLines),
@@ -136,13 +138,12 @@ export default function register(server: McpServer): void {
               }
             );
           }
-        } else if (scriptProxyMatch) {
-          return indexResult.response;
         }
       }
 
-      const data = scriptProxyMatch
-        ? { debugId: scriptProxyMatch[1], startLine, endLine, maxLines }
+      const debugId = scriptProxyMatch?.[1] || discoveredId;
+      const data = debugId
+        ? { debugId, startLine, endLine, maxLines }
         : {
             source:
               scriptGetterSource === undefined ? `return ${scriptPath}` : scriptGetterSource,
@@ -154,10 +155,11 @@ export default function register(server: McpServer): void {
       return sendAndWait({
         type: "get-script-content",
         data,
+        timeoutMs: 90_000,
         maxOutputChars,
         stampClient: true,
         truncationHint: "Rerun get-script-content with startLine/endLine or a smaller maxLines value.",
-        failureMessage: () => "Failed to get script content.",
+        failureMessage: (response) => response?.error || "Failed to get script content.",
       });
     }
   );

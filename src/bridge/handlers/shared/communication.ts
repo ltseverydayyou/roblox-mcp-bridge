@@ -5,6 +5,7 @@ import type { DispatchResult, InstanceRole, RobloxClient, RobloxResponse, Respon
 import { getClientById, resolveTargetClient } from "./registry.js";
 import { requestContext } from "../../request-context.js";
 import { isRiskModeEnabled } from "../../risk-mode.js";
+import { loadClientDecompilerPolicy } from "../../../decompiler/client-policy.js";
 
 export class BridgeError extends Error {
   constructor(public code: string, message: string) { super(message); }
@@ -40,8 +41,9 @@ const riskAwareCommands = new Set([
 ]);
 
 export function prepareClientCommand(message: string, data = JSON.parse(message)): string {
-  if (data.useSavedRisk === undefined) return message;
-  if (data.userConfirmedRisk !== true && isRiskModeEnabled()) data.userConfirmedRisk = true;
+  if (data.type === "get-script-content") data.decompilePolicy = loadClientDecompilerPolicy();
+  else if (data.useSavedRisk === undefined) return message;
+  if (data.useSavedRisk !== undefined && data.userConfirmedRisk !== true && isRiskModeEnabled()) data.userConfirmedRisk = true;
   delete data.useSavedRisk;
   return JSON.stringify(data);
 }
@@ -97,6 +99,9 @@ export function resetSecondaryState(): void {
 export function SendToClient(target: RobloxClient, message: string): void {
   if (!isCommandLive(message)) throw new BridgeError("REQUEST_EXPIRED", "The queued command expired before delivery.");
   const data = JSON.parse(message);
+  if (data.type === "get-script-content" && target.supportedTools && !target.supportedTools.includes("get-script-mapping-state")) {
+    throw new BridgeError("CONNECTOR_UPDATE_REQUIRED", "Reload the updated connector to apply the selected decompiler method.");
+  }
   if (data.mutating && busyClients.has(target.clientId) && busyClients.get(target.clientId) !== data.id) {
     const queue = deferred.get(target.clientId) ?? [];
     if (queue.length >= MAX_PENDING) throw new BridgeError("QUEUE_FULL", "This client's mutation queue is full. Wait for existing requests to finish.");

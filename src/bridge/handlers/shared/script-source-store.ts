@@ -141,6 +141,7 @@ export function upsertScriptSources(
     }
 
     const existing = store.scripts.get(script.debugId);
+    if (!existing && script.sourceAvailable === false && script.sourceError === "Source mapping pending.") store.hasFinishedMapping = false;
     const sourceAvailable = script.sourceAvailable !== false;
     const source = typeof script.source === "string" ? script.source : "";
     const sourceHash = hashSource(source);
@@ -238,7 +239,7 @@ export function getScriptSourceIndex(identity: ScriptSourceStoreIdentity): Scrip
     jobId: store.jobId,
     hasFinishedMapping: store.hasFinishedMapping,
     mappedSources: [...store.scripts.values()].filter((script) => script.sourceAvailable).length,
-    processedSources: Math.max(store.processedSources, store.scripts.size),
+    processedSources: store.processedSources,
     skippedSources: store.skippedSources,
     sourcesToMap: store.sourcesToMap,
     scripts: [...store.scripts.values()],

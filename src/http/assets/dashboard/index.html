@@ -63,7 +63,7 @@
             </nav>
             <nav class="sidebar-nav" id="sidebarNavClient" style="display:none">
                 <button class="sidebar-item sidebar-item--active" data-view="overview"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Overview</button>
-                <button class="sidebar-item" id="navExplorer" data-view="explorer" style="display:none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="13" height="6" rx="1"/><rect x="9" y="15" width="13" height="6" rx="1"/><path d="M2 3v15h7M2 6h7"/></svg>Explorer</button>
+                <button class="sidebar-item" id="navExplorer" data-view="explorer"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="13" height="6" rx="1"/><rect x="9" y="15" width="13" height="6" rx="1"/><path d="M2 3v15h7M2 6h7"/></svg>Explorer</button>
                 <button class="sidebar-item" data-view="scripts"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>Scripts</button>
                 <button class="sidebar-item" data-view="nil-instances"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>Nil Instances</button>
                 <button class="sidebar-item" data-view="tools"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>Tools</button>
@@ -314,7 +314,23 @@
 
                     <div class="scripts-sidebar">
                         <div class="sidebar-section">
-                            <h3 class="sidebar-section-title">Scripts Synced</h3>
+                            <h3 class="sidebar-section-title">Script decompilation</h3>
+                            <div class="scripts-mapping-controls">
+                                <label for="scriptDecompileMethod">Executor method</label>
+                                <select id="scriptDecompileMethod" class="settings-input">
+                                    <option value="builtin">decompile() only</option>
+                                    <option value="bytecode">getscriptbytecode() only</option>
+                                    <option value="auto">decompile() then bytecode fallback</option>
+                                </select>
+                                <label class="scripts-mapping-check"><input type="checkbox" id="scriptDecompileHash"> Use getscripthash() cache</label>
+                                <p class="scripts-sub">Applies to dashboard and AI agent source requests. Bytecode mode uses your configured server providers.</p>
+                                <button class="settings-test-btn" id="scriptDecompileSave" type="button">Save method</button>
+                                <div class="scripts-mapping-actions">
+                                    <button class="tool-run-btn" id="scriptMappingStart" type="button" disabled>Start decompilation</button>
+                                    <button class="settings-test-btn" id="scriptMappingStop" type="button" disabled>Stop</button>
+                                </div>
+                                <p class="scripts-sub" id="scriptMappingDetail">Discovery only until requested.</p>
+                            </div>
                             <div class="github-progress">
                                 <div class="github-progress-segment" id="syncProgressFill" style="width: 0%; background: var(--blue);"></div>
                             </div>
@@ -327,7 +343,7 @@
                                 </div>
                             </div>
                             <div class="sidebar-section-footer">
-                                <span class="scripts-sync-badge" id="scriptsSyncStatus">Syncing</span>
+                                <span class="scripts-sync-badge" id="scriptsSyncStatus">Idle</span>
                             </div>
                         </div>
 
@@ -359,9 +375,10 @@
                         <h2 class="scripts-title">Explorer</h2>
                         <p class="scripts-sub">Browse and edit the connected client's live instance hierarchy.</p>
                     </div>
-                    <button class="settings-test-btn" id="explorerRefresh" type="button">Refresh tree</button>
+                    <div class="explorer-header-actions"><label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="explorerEnabled"><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Enable Explorer</span></label><button class="settings-test-btn" id="explorerRefresh" type="button" disabled>Refresh tree</button></div>
                 </div>
-                <div class="explorer-layout">
+                <p class="explorer-message" id="explorerDisabledMessage">Explorer is disabled. Enable it to browse the connected client.</p>
+                <div class="explorer-layout" id="explorerLayout" style="display:none">
                     <section class="explorer-panel" aria-label="Instance hierarchy">
                         <div class="explorer-panel-head">
                             <h3>Instances</h3>
