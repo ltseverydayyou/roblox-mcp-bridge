@@ -56,10 +56,10 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 public final class MainActivity extends Activity {
-    private static final String API_KEYS_URL = "https://platform.openai.com/settings/organization/api-keys";
     private static final String TUNNELS_URL = "https://platform.openai.com/settings/organization/tunnels";
     private static final String CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
     private ExternalSettings preferences;
+    private RuntimeKeys tunnelKeys;
     private SharedPreferences dashboardSettings;
     private WebView managerWebView;
     private TextView runtimeStatus;
@@ -68,7 +68,6 @@ public final class MainActivity extends Activity {
     private EditText portField;
     private EditText profileField;
     private EditText tunnelIdField;
-    private EditText runtimeKeyField;
     private CheckBox lanModeCheckbox;
     private TextView lanAddressText;
     private TextView backgroundStatus;
@@ -84,12 +83,15 @@ public final class MainActivity extends Activity {
     private File pendingGptExport;
     private final Map<TextView, ObjectAnimator> busyStatusAnimators = new IdentityHashMap<>();
     private static final int REQUEST_EXPORT_GPT_FILE = 7134;
+    private static final int REQUEST_TUNNEL_CREDENTIAL = 7136;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         applySystemBarInsets();
         preferences = new ExternalSettings(this);
+        tunnelKeys = new RuntimeKeys(getSharedPreferences("tunnel_credentials", MODE_PRIVATE));
+        migrateTunnelCredential();
         dashboardSettings = getSharedPreferences("dashboard_settings", MODE_PRIVATE);
         bindViews();
         loadSettings();
@@ -122,6 +124,7 @@ public final class MainActivity extends Activity {
         managerWebView.onResume();
         if (ExternalSettings.hasStorageAccess(this)) {
             preferences.reload();
+            migrateTunnelCredential();
             loadSettings();
         }
         updateRuntimeStatus();
@@ -269,12 +272,11 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void syncHiddenManagerInputs(String portValue, String profile, String tunnelId, boolean lanMode, String runtimeKey) {
+    private void syncHiddenManagerInputs(String portValue, String profile, String tunnelId, boolean lanMode) {
         if (portValue != null) portField.setText(portValue);
         if (profile != null) profileField.setText(profile);
         if (tunnelId != null) tunnelIdField.setText(tunnelId);
         lanModeCheckbox.setChecked(lanMode);
-        if (runtimeKey != null) runtimeKeyField.setText(runtimeKey);
         updateLanAddress();
     }
 
@@ -289,8 +291,7 @@ public final class MainActivity extends Activity {
             preferences.getString("port", "16384"),
             preferences.getString("profile", "roblox-executor"),
             preferences.getString("tunnelId", ""),
-            preferences.getBoolean("lanMode", false),
-            null));
+            preferences.getBoolean("lanMode", false)));
     }
 
     private void requestExternalSettingsAccess() {
@@ -312,40 +313,42 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private String resolveTunnelRuntimeKey(String supplied, boolean persist) {
-        String key = supplied == null ? "" : supplied.trim();
-        if (persist) {
-            if (!key.isEmpty()) {
-                preferences.edit()
-                    .putBoolean("saveTunnelRuntimeApiKey", true)
-                    .putString("tunnelRuntimeApiKey", key)
-                    .apply();
-            } else {
-                key = preferences.getString("tunnelRuntimeApiKey", "");
+    private void migrateTunnelCredential() {
+        String legacy = preferences.getString("tunnelRuntimeApiKey", "");
+        if (legacy.isEmpty() && !preferences.getBoolean("saveTunnelRuntimeApiKey", false)) return;
+        try {
+            if (!tunnelKeys.saved() && !legacy.isEmpty()
+                    && preferences.getBoolean("saveTunnelRuntimeApiKey", false)) {
+                tunnelKeys.configure(true, legacy);
             }
-        } else {
-            preferences.edit()
-                .putBoolean("saveTunnelRuntimeApiKey", false)
-                .remove("tunnelRuntimeApiKey")
-                .apply();
+            if (!preferences.edit().remove("tunnelRuntimeApiKey").remove("saveTunnelRuntimeApiKey").commit())
+                toast("The old shared tunnel credential could not be removed.");
+        } catch (Exception error) {
+            toast("The saved tunnel credential could not be migrated.");
         }
-        return key;
     }
 
-    private void updateTunnelRuntimeKeyPreference(boolean persist, String supplied) {
-        String key = supplied == null ? "" : supplied.trim();
-        if (!persist) {
-            preferences.edit()
-                .putBoolean("saveTunnelRuntimeApiKey", false)
-                .remove("tunnelRuntimeApiKey")
-                .apply();
-            return;
+    private void importTunnelCredential() {
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/plain")
+            .addCategory(Intent.CATEGORY_OPENABLE), REQUEST_TUNNEL_CREDENTIAL);
+    }
+
+    private void removeTunnelCredential() {
+        try {
+            tunnelKeys.configure(false, "");
+            toast("Saved tunnel credential removed");
+        } catch (Exception error) {
+            toast("The saved tunnel credential could not be removed.");
         }
-        if (!key.isEmpty()) {
-            preferences.edit().putBoolean("saveTunnelRuntimeApiKey", true)
-                .putString("tunnelRuntimeApiKey", key).apply();
-        } else {
-            preferences.edit().putBoolean("saveTunnelRuntimeApiKey", true).apply();
+        refreshManagerWebViewState();
+    }
+
+    private String tunnelCredential() {
+        try {
+            return tunnelKeys.resolve("");
+        } catch (Exception error) {
+            showMessage("Tunnel unavailable", error.getMessage());
+            return null;
         }
     }
 
@@ -392,9 +395,7 @@ public final class MainActivity extends Activity {
                 state.put("tunnelState", readTunnelState());
                 state.put("tunnelVersion", TunnelClient.VERSION);
                 state.put("tunnelBundled", TunnelClient.binary(MainActivity.this).isFile());
-                state.put("saveRuntimeKeyPreference", preferences.getBoolean("saveTunnelRuntimeApiKey", false));
-                state.put("runtimeKeySaved", preferences.getBoolean("saveTunnelRuntimeApiKey", false)
-                    && !preferences.getString("tunnelRuntimeApiKey", "").isEmpty());
+                state.put("runtimeKeySaved", tunnelKeys.saved());
                 state.put("configuredTunnelId", preferences.getString("configuredTunnelId", ""));
             } catch (Exception error) {
                 try { state.put("error", error.getMessage()); } catch (Exception ignored) {}
@@ -403,6 +404,7 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface public String getSetting(String key, String fallback) {
+            if ("tunnelRuntimeApiKey".equals(key) || "saveTunnelRuntimeApiKey".equals(key)) return "";
             String stored = dashboardSettings.getString(key, null);
             if (stored != null) return stored;
             String legacy = preferences.getString(key, null);
@@ -445,7 +447,8 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void copyLoader() { runOnUiThread(MainActivity.this::copyLoader); }
         @JavascriptInterface public void copyPcRelay() { runOnUiThread(MainActivity.this::copyPcRelayArguments); }
         @JavascriptInterface public void copyChatGptChecklist() { runOnUiThread(MainActivity.this::copyChatGptChecklist); }
-        @JavascriptInterface public void openApiKeys() { runOnUiThread(() -> openUrl(API_KEYS_URL)); }
+        @JavascriptInterface public void importTunnelCredential() { runOnUiThread(MainActivity.this::importTunnelCredential); }
+        @JavascriptInterface public void removeTunnelCredential() { runOnUiThread(MainActivity.this::removeTunnelCredential); }
         @JavascriptInterface public void openTunnels() { runOnUiThread(() -> openUrl(TUNNELS_URL)); }
         @JavascriptInterface public void openChatGptPlugins() { runOnUiThread(MainActivity.this::openChatGptPlugins); }
         @JavascriptInterface public void openTunnelDiagnostics() { runOnUiThread(() -> openUrl("http://127.0.0.1:" + TunnelClient.healthPort(port()) + "/ui")); }
@@ -453,7 +456,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void startBridge(String portValue, String profile, String tunnelId, boolean lanMode) {
             saveManagerSettingsFromWeb(portValue, profile, tunnelId, lanMode);
             runOnUiThread(() -> {
-                syncHiddenManagerInputs(portValue, profile, tunnelId, lanMode, null);
+                syncHiddenManagerInputs(portValue, profile, tunnelId, lanMode);
                 MainActivity.this.startBridge();
                 refreshManagerWebViewState();
             });
@@ -467,33 +470,26 @@ public final class MainActivity extends Activity {
             });
         }
 
-        @JavascriptInterface public void updateRuntimeKeyPreference(boolean persist, String runtimeKey) {
-            updateTunnelRuntimeKeyPreference(persist, runtimeKey);
-            refreshManagerWebViewState();
-        }
-
         @JavascriptInterface public void configureTunnel(String portValue, String profile, String tunnelId) {
             saveManagerSettingsFromWeb(portValue, profile, tunnelId, preferences.getBoolean("lanMode", false));
             runOnUiThread(() -> {
-                syncHiddenManagerInputs(portValue, profile, tunnelId, preferences.getBoolean("lanMode", false), null);
+                syncHiddenManagerInputs(portValue, profile, tunnelId, preferences.getBoolean("lanMode", false));
                 MainActivity.this.configureTunnel();
             });
         }
 
-        @JavascriptInterface public void doctorTunnel(String portValue, String profile, String tunnelId, String runtimeKey, boolean persistRuntimeKey) {
-            String resolvedKey = resolveTunnelRuntimeKey(runtimeKey, persistRuntimeKey);
+        @JavascriptInterface public void doctorTunnel(String portValue, String profile, String tunnelId) {
             saveManagerSettingsFromWeb(portValue, profile, tunnelId, preferences.getBoolean("lanMode", false));
             runOnUiThread(() -> {
-                syncHiddenManagerInputs(portValue, profile, tunnelId, preferences.getBoolean("lanMode", false), resolvedKey);
+                syncHiddenManagerInputs(portValue, profile, tunnelId, preferences.getBoolean("lanMode", false));
                 MainActivity.this.doctorTunnel();
             });
         }
 
-        @JavascriptInterface public void startTunnel(String portValue, String profile, String tunnelId, String runtimeKey, boolean persistRuntimeKey) {
-            String resolvedKey = resolveTunnelRuntimeKey(runtimeKey, persistRuntimeKey);
+        @JavascriptInterface public void startTunnel(String portValue, String profile, String tunnelId) {
             saveManagerSettingsFromWeb(portValue, profile, tunnelId, preferences.getBoolean("lanMode", false));
             runOnUiThread(() -> {
-                syncHiddenManagerInputs(portValue, profile, tunnelId, preferences.getBoolean("lanMode", false), resolvedKey);
+                syncHiddenManagerInputs(portValue, profile, tunnelId, preferences.getBoolean("lanMode", false));
                 MainActivity.this.startTunnel();
             });
         }
@@ -602,7 +598,6 @@ public final class MainActivity extends Activity {
         portField = findViewById(R.id.portField);
         profileField = findViewById(R.id.profileField);
         tunnelIdField = findViewById(R.id.tunnelIdField);
-        runtimeKeyField = findViewById(R.id.runtimeKeyField);
         lanModeCheckbox = findViewById(R.id.lanModeCheckbox);
         lanAddressText = findViewById(R.id.lanAddressText);
         backgroundStatus = findViewById(R.id.backgroundStatus);
@@ -646,7 +641,7 @@ public final class MainActivity extends Activity {
         findViewById(R.id.batteryOptimizationButton).setOnClickListener(v -> requestUnrestrictedBattery());
         findViewById(R.id.appSettingsButton).setOnClickListener(v -> openAppSettings());
         findViewById(R.id.snapshotSupportButton).setOnClickListener(v -> openSnapshotSupportSettings());
-        findViewById(R.id.openApiKeysButton).setOnClickListener(v -> openUrl(API_KEYS_URL));
+        findViewById(R.id.importTunnelCredentialButton).setOnClickListener(v -> importTunnelCredential());
         findViewById(R.id.openTunnelsButton).setOnClickListener(v -> openUrl(TUNNELS_URL));
         findViewById(R.id.openChatGptPluginsButton).setOnClickListener(v -> openChatGptPlugins());
         findViewById(R.id.copyChatGptChecklistButton).setOnClickListener(v -> copyChatGptChecklist());
@@ -850,16 +845,15 @@ public final class MainActivity extends Activity {
         setStatusBusy(tunnelStatus, busy);
     }
 
-    private String validateTunnelInput(boolean requireKey) {
+    private String validateTunnelInput() {
         String validation = TunnelClient.validate(value(profileField), value(tunnelIdField));
         if (validation != null) return validation;
         if (!TunnelClient.binary(this).isFile()) return "The official ARM64 tunnel-client is missing from this APK.";
-        if (requireKey && value(runtimeKeyField).isEmpty()) return "Enter an OpenAI Platform runtime API key, or enable Save runtime API key and store one first.";
         return null;
     }
 
     private void configureTunnel() {
-        String validation = validateTunnelInput(false);
+        String validation = validateTunnelInput();
         if (validation != null) { showMessage("Tunnel configuration", validation); return; }
         saveSettings();
         String profile = value(profileField);
@@ -890,13 +884,13 @@ public final class MainActivity extends Activity {
     }
 
     private void doctorTunnel() {
-        String validation = validateTunnelInput(true);
+        String validation = validateTunnelInput();
         if (validation != null) { showMessage("Tunnel doctor", validation); return; }
         String profile = value(profileField);
         String tunnelId = value(tunnelIdField);
-        String runtimeKey = value(runtimeKeyField);
+        String runtimeKey = tunnelCredential();
+        if (runtimeKey == null) return;
         int bridgePort = port();
-        runtimeKeyField.setText("");
         tunnelStatus.setText("TUNNEL-CLIENT " + TunnelClient.VERSION + ": CONFIGURING + DOCTOR…");
         tunnelStatus.setTextColor(getColor(R.color.warning));
         setStatusBusy(tunnelStatus, true);
@@ -924,13 +918,13 @@ public final class MainActivity extends Activity {
     }
 
     private void startTunnel() {
-        String validation = validateTunnelInput(true);
+        String validation = validateTunnelInput();
         if (validation != null) { showMessage("Start tunnel", validation); return; }
         String profile = value(profileField);
         String tunnelId = value(tunnelIdField);
-        String runtimeKey = value(runtimeKeyField);
+        String runtimeKey = tunnelCredential();
+        if (runtimeKey == null) return;
         int bridgePort = port();
-        runtimeKeyField.setText("");
         TunnelService.stop(this);
         new File(getFilesDir(), TunnelService.STATUS_FILE).delete();
         tunnelStatus.setText("TUNNEL-CLIENT " + TunnelClient.VERSION + ": CONFIGURING…");
@@ -952,11 +946,11 @@ public final class MainActivity extends Activity {
                 TunnelClient.Result doctor = TunnelClient.doctor(this, profile, runtimeKey);
                 runOnUiThread(() -> appendOutput("\n--- automatic tunnel doctor ---\n" + doctor.output));
                 if (doctor.exitCode != 0) {
-                    throw new IllegalStateException("Tunnel Doctor failed. Check the built-in console, then paste a runtime key and try again.\n\n" + doctor.output);
+                    throw new IllegalStateException("Tunnel Doctor failed. Check the built-in console.\n\n" + doctor.output);
                 }
                 runOnUiThread(() -> {
                     TunnelService.start(this, profile, runtimeKey, TunnelClient.healthPort(bridgePort));
-                    appendOutput("\nStarting official OpenAI tunnel-client " + TunnelClient.VERSION + ". Wait for TUNNEL-CLIENT: READY before testing the ChatGPT plugin. The runtime key was cleared from the screen; saved-key preference is controlled in Settings.");
+                    appendOutput("\nStarting official OpenAI tunnel-client " + TunnelClient.VERSION + ". Wait for TUNNEL-CLIENT: READY before testing the ChatGPT plugin.");
                     tunnelStatus.postDelayed(() -> refreshTunnelStatus(45), 800);
                 });
             } catch (Exception error) {
@@ -976,7 +970,6 @@ public final class MainActivity extends Activity {
 
     private void stopTunnel() {
         TunnelService.stop(this);
-        runtimeKeyField.setText("");
         tunnelStatus.setText("TUNNEL-CLIENT " + TunnelClient.VERSION + ": STOPPING…");
         tunnelStatus.setTextColor(getColor(R.color.warning));
         setStatusBusy(tunnelStatus, true);
@@ -989,7 +982,7 @@ public final class MainActivity extends Activity {
         tunnelStatus.setText("TUNNEL-CLIENT " + TunnelClient.VERSION + ": RESTARTING…");
         tunnelStatus.setTextColor(getColor(R.color.warning));
         setStatusBusy(tunnelStatus, true);
-        appendOutput("\nRestarting OpenAI tunnel-client with its active runtime key. No reconfiguration is needed...");
+        appendOutput("\nRestarting OpenAI tunnel-client with the active profile...");
         tunnelStatus.postDelayed(() -> refreshTunnelStatus(45), 500);
     }
 
@@ -1106,8 +1099,8 @@ public final class MainActivity extends Activity {
 
     private void copyChatGptChecklist() {
         String checklist = "Roblox MCP → ChatGPT plugin setup\n\n"
-            + "1. Create an OpenAI Platform runtime API key:\n" + API_KEYS_URL + "\n\n"
-            + "2. Create a tunnel and copy its tunnel_... ID:\n" + TUNNELS_URL + "\n\n"
+            + "1. Create a tunnel and copy its tunnel_... ID:\n" + TUNNELS_URL + "\n\n"
+            + "2. If this installation has no saved credential, select Import tunnel credential in Settings.\n\n"
             + "3. Start Roblox MCP Manager's localhost bridge and start the tunnel with the same ID. Wait for TUNNEL-CLIENT: READY and keep both foreground services running.\n\n"
             + "4. Open ChatGPT Plugins, tap +, choose Connection: Tunnel, select the same tunnel ID, and choose Authentication: No Auth:\n"
             + CHATGPT_PLUGINS_URL + "\n\n"
@@ -1572,6 +1565,24 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_TUNNEL_CREDENTIAL) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            Uri uri = data.getData();
+            new Thread(() -> {
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    tunnelKeys.configure(true, RuntimeKeys.readCredential(input));
+                    runOnUiThread(() -> {
+                        toast("Tunnel credential saved on this phone");
+                        refreshManagerWebViewState();
+                    });
+                } catch (IllegalArgumentException error) {
+                    runOnUiThread(() -> showMessage("Import failed", error.getMessage()));
+                } catch (Exception error) {
+                    runOnUiThread(() -> showMessage("Import failed", "The tunnel credential could not be imported."));
+                }
+            }, "tunnel-credential-import").start();
+            return;
+        }
         if (requestCode != REQUEST_EXPORT_GPT_FILE) return;
         File source = pendingGptExport;
         pendingGptExport = null;

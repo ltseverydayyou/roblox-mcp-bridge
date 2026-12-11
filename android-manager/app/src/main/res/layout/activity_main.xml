@@ -80,11 +80,11 @@
         <LinearLayout style="@style/Card" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
             <TextView style="@style/SectionTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="ChatGPT plugin connection" />
             <TextView style="@style/HintText" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="ChatGPT cannot reach phone localhost directly. This APK bundles the official OpenAI ARM64 tunnel-client and forwards it to the phone-local /mcp endpoint. Create a Platform runtime API key and tunnel, then keep both foreground services running." />
+                android:text="ChatGPT cannot reach phone localhost directly. This APK bundles the official OpenAI ARM64 tunnel-client and forwards it to the phone-local /mcp endpoint. Enter the tunnel ID and keep both foreground services running." />
             <TextView style="@style/HintText" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="PLUGIN STEPS\n1. Create an API key and a tunnel; copy the tunnel_... ID.\n2. Start the local bridge and matching tunnel. Keep both running.\n3. Open ChatGPT Plugins and tap +.\n4. Choose Connection: Tunnel, select the same tunnel ID, and use No Auth.\n5. Review the custom-MCP warning, acknowledge it, and tap Create." />
+                android:text="PLUGIN STEPS\n1. Create a tunnel and copy the tunnel_... ID.\n2. Start the local bridge and matching tunnel. Keep both running.\n3. Open ChatGPT Plugins and tap +.\n4. Choose Connection: Tunnel, select the same tunnel ID, and use No Auth.\n5. Review the custom-MCP warning, acknowledge it, and tap Create." />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-                <Button android:id="@+id/openApiKeysButton" style="@style/ManagerButton.Secondary" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="API keys" />
+                <Button android:id="@+id/importTunnelCredentialButton" style="@style/ManagerButton.Secondary" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Import tunnel credential" />
                 <Button android:id="@+id/openTunnelsButton" style="@style/ManagerButton.Secondary" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Tunnels" />
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
@@ -95,8 +95,6 @@
             <EditText android:id="@+id/profileField" style="@style/ManagerField" android:hint="roblox-executor" android:inputType="text" />
             <TextView style="@style/FieldLabel" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="TUNNEL ID" />
             <EditText android:id="@+id/tunnelIdField" style="@style/ManagerField" android:hint="tunnel_..." android:inputType="text" />
-            <TextView style="@style/FieldLabel" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="PLATFORM RUNTIME API KEY (MEMORY ONLY)" />
-            <EditText android:id="@+id/runtimeKeyField" style="@style/ManagerField" android:hint="Paste key" android:inputType="textPassword" />
             <TextView android:id="@+id/tunnelStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginBottom="8dp" android:text="TUNNEL-CLIENT: NOT STARTED" android:textColor="@color/warning" android:textStyle="bold" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">

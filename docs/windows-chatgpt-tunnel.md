@@ -11,7 +11,7 @@ This guide reproduces the working Windows setup using the official OpenAI `tunne
 - An OpenAI tunnel created for the correct ChatGPT workspace
 - A restricted OpenAI Platform Runtime API key with **Tunnels Read + Use**
 
-The tunnel ID is an identifier. The runtime API key is the credential used by `tunnel-client doctor` and `run`. Do not substitute an OpenAI admin key for the runtime key.
+The tunnel ID identifies the connection. `tunnel-client doctor` and `run` use the restricted runtime credential. The Windows manager reuses credentials already saved with Windows encryption. For a fresh install or to replace a credential for a session, start the manager from a process with `CONTROL_PLANE_API_KEY` set. Enter the tunnel ID in Setup.
 
 ## 1. Install Git
 

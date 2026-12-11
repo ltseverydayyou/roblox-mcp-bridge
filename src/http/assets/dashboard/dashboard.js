@@ -6081,9 +6081,7 @@ function androidManagerInputs() {
         port: String(androidField('androidBridgePort')?.value || '16384').trim() || '16384',
         profile: String(androidField('androidTunnelProfile')?.value || 'roblox-executor').trim() || 'roblox-executor',
         tunnelId: String(androidField('androidTunnelId')?.value || '').trim(),
-        lanMode: Boolean(androidField('androidLanMode')?.checked),
-        runtimeKey: String(androidField('androidRuntimeKey')?.value || ''),
-        persistRuntimeKey: Boolean(androidField('androidSaveRuntimeKey')?.checked)
+        lanMode: Boolean(androidField('androidLanMode')?.checked)
     };
 }
 
@@ -6167,17 +6165,8 @@ window.refreshAndroidManagerState = function refreshAndroidManagerState() {
     if (androidField('androidLanMode')) androidField('androidLanMode').checked = Boolean(state.lanMode);
     androidField('androidRiskMode').checked = state.riskModeEnabled === true;
     if (androidField('androidRuntimeSource')) androidField('androidRuntimeSource').value = state.runtimeSource || '';
-    const saveRuntimeKey = androidField('androidSaveRuntimeKey');
-    const runtimeKeyInput = androidField('androidRuntimeKey');
-    const runtimeKeySaved = Boolean(state.runtimeKeySaved);
-    if (saveRuntimeKey && document.activeElement !== saveRuntimeKey) saveRuntimeKey.checked = Boolean(state.saveRuntimeKeyPreference);
-    if (runtimeKeyInput && document.activeElement !== runtimeKeyInput) {
-        runtimeKeyInput.placeholder = runtimeKeySaved ? 'Saved key available — enter to replace' : 'Temporary for this run';
-    }
-    const runtimeKeyHint = androidField('androidRuntimeKeyHint');
-    if (runtimeKeyHint) runtimeKeyHint.textContent = runtimeKeySaved
-        ? 'Saved: the runtime key is stored in Android MCP/settings.json and reused for Tunnel Doctor/Start.'
-        : 'Temporary: the key is used only for the current tunnel action and is not persisted.';
+    const removeCredential = androidField('androidRemoveCredentialButton');
+    if (removeCredential) removeCredential.hidden = !state.runtimeKeySaved;
 
     setAndroidResult('androidStorageStatus', storageReady
         ? 'SETTINGS STORAGE: READY — ' + (state.settingsPath || '')
@@ -6247,20 +6236,6 @@ function initAndroidManagerUi() {
     ['androidBridgePort', 'androidTunnelProfile', 'androidTunnelId', 'androidLanMode'].forEach(id => {
         androidField(id)?.addEventListener('change', saveAndroidManagerInputs);
     });
-    androidField('androidSaveRuntimeKey')?.addEventListener('change', () => {
-        const v = androidManagerInputs();
-        window.AndroidManager.updateRuntimeKeyPreference(v.persistRuntimeKey, v.runtimeKey);
-        if (v.persistRuntimeKey && v.runtimeKey) androidField('androidRuntimeKey').value = '';
-        window.refreshAndroidManagerState();
-    });
-    androidField('androidRuntimeKey')?.addEventListener('change', () => {
-        const v = androidManagerInputs();
-        if (v.persistRuntimeKey && v.runtimeKey) {
-            window.AndroidManager.updateRuntimeKeyPreference(true, v.runtimeKey);
-            androidField('androidRuntimeKey').value = '';
-            window.refreshAndroidManagerState();
-        }
-    });
     androidField('androidStorageButton')?.addEventListener('click', () => window.AndroidManager.requestStorageAccess());
     androidField('androidAppUpdateButton')?.addEventListener('click', () => window.AndroidManager.checkAppUpdate());
     androidField('androidClearUpdateCacheButton')?.addEventListener('click', () => window.AndroidManager.clearUpdateCache());
@@ -6284,10 +6259,10 @@ function initAndroidManagerUi() {
         const v = androidManagerInputs(); saveAndroidManagerInputs(); window.AndroidManager.configureTunnel(v.port, v.profile, v.tunnelId);
     });
     androidField('androidDoctorTunnelButton')?.addEventListener('click', () => {
-        const v = androidManagerInputs(); window.AndroidManager.doctorTunnel(v.port, v.profile, v.tunnelId, v.runtimeKey, v.persistRuntimeKey); androidField('androidRuntimeKey').value = '';
+        const v = androidManagerInputs(); window.AndroidManager.doctorTunnel(v.port, v.profile, v.tunnelId);
     });
     androidField('androidStartTunnelButton')?.addEventListener('click', () => {
-        const v = androidManagerInputs(); window.AndroidManager.startTunnel(v.port, v.profile, v.tunnelId, v.runtimeKey, v.persistRuntimeKey); androidField('androidRuntimeKey').value = '';
+        const v = androidManagerInputs(); window.AndroidManager.startTunnel(v.port, v.profile, v.tunnelId);
     });
     androidField('androidStopTunnelButton')?.addEventListener('click', () => window.AndroidManager.stopTunnel());
     androidField('androidRestartTunnelButton')?.addEventListener('click', () => window.AndroidManager.restartTunnel());
@@ -6296,7 +6271,8 @@ function initAndroidManagerUi() {
         const logs = androidField('androidManagerLogs');
         if (logs) logs.textContent = window.AndroidManager.getLogs() || 'No logs yet.';
     });
-    androidField('androidApiKeysButton')?.addEventListener('click', () => window.AndroidManager.openApiKeys());
+    androidField('androidImportCredentialButton')?.addEventListener('click', () => window.AndroidManager.importTunnelCredential());
+    androidField('androidRemoveCredentialButton')?.addEventListener('click', () => window.AndroidManager.removeTunnelCredential());
     androidField('androidTunnelsButton')?.addEventListener('click', () => window.AndroidManager.openTunnels());
     androidField('androidChatGptPluginsButton')?.addEventListener('click', () => window.AndroidManager.openChatGptPlugins());
     androidField('androidCopySetupStepsButton')?.addEventListener('click', () => window.AndroidManager.copyChatGptChecklist());

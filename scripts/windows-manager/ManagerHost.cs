@@ -111,7 +111,10 @@ namespace RobloxMcpWebManager
             string dataDir = Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_DATA_DIR");
             configDir = String.IsNullOrWhiteSpace(dataDir) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RobloxMcpManager") : Path.GetFullPath(dataDir);
             configPath = Path.Combine(configDir, "web-manager-config.json");
+            string launchTunnelKey = (Environment.GetEnvironmentVariable("CONTROL_PLANE_API_KEY") ?? "").Trim();
+            Environment.SetEnvironmentVariable("CONTROL_PLANE_API_KEY", null);
             LoadConfig();
+            if (!String.IsNullOrEmpty(launchTunnelKey)) runtimeApiKeyMemory = launchTunnelKey;
             string packagedManager = Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_EXE");
             if (!String.IsNullOrWhiteSpace(packagedManager) && File.Exists(packagedManager))
             {
@@ -223,14 +226,6 @@ namespace RobloxMcpWebManager
             try { return Convert.ToBoolean(v); } catch { return false; }
         }
 
-        private string ProtectRuntimeApiKey(string value)
-        {
-            if (String.IsNullOrWhiteSpace(value)) return "";
-            byte[] clear = Encoding.UTF8.GetBytes(value);
-            byte[] protectedBytes = ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser);
-            return Convert.ToBase64String(protectedBytes);
-        }
-
         private string UnprotectRuntimeApiKey(string value)
         {
             if (String.IsNullOrWhiteSpace(value)) return "";
@@ -257,34 +252,6 @@ namespace RobloxMcpWebManager
                 config["saveRuntimeApiKey"] = false;
                 config.Remove("runtimeApiKeyProtected");
             }
-        }
-
-        private string CaptureRuntimeApiKeyFromMessage(Dictionary<string, object> msg)
-        {
-            object value;
-            if (msg != null && msg.TryGetValue("runtimeKey", out value))
-                runtimeApiKeyMemory = Convert.ToString(value) ?? "";
-
-            bool save = GetConfigBool("saveRuntimeApiKey");
-            if (msg != null && msg.TryGetValue("saveRuntimeApiKey", out value))
-            {
-                try { save = Convert.ToBoolean(value); } catch { save = false; }
-            }
-
-            config["saveRuntimeApiKey"] = save;
-            if (save && !String.IsNullOrWhiteSpace(runtimeApiKeyMemory))
-                config["runtimeApiKeyProtected"] = ProtectRuntimeApiKey(runtimeApiKeyMemory);
-            else
-                config.Remove("runtimeApiKeyProtected");
-
-            return runtimeApiKeyMemory;
-        }
-
-        private string CaptureAndPersistRuntimeApiKey(Dictionary<string, object> msg)
-        {
-            string key = CaptureRuntimeApiKeyFromMessage(msg);
-            SaveConfig();
-            return key;
         }
 
         private void SaveConfig()
@@ -477,9 +444,7 @@ namespace RobloxMcpWebManager
             Send(new Dictionary<string, object> {
                 ["type"]="config", ["repository"]=GetConfig("repository"), ["address"]=GetConfig("address"),
                 ["tunnelClient"]=GetConfig("tunnelClient"), ["profile"]=GetConfig("profile"), ["tunnelId"]=GetConfig("tunnelId"),
-                ["antigravityConfig"]=GetConfig("antigravityConfig"),
-                ["saveRuntimeApiKey"]=GetConfigBool("saveRuntimeApiKey"),
-                ["runtimeKey"]=GetConfigBool("saveRuntimeApiKey") ? runtimeApiKeyMemory : ""
+                ["antigravityConfig"]=GetConfig("antigravityConfig")
             });
         }
 
@@ -1010,7 +975,6 @@ namespace RobloxMcpWebManager
         {
             foreach (string k in new[] {"repository","address","tunnelClient","profile","tunnelId","antigravityConfig"})
                 if (msg.ContainsKey(k)) config[k] = Convert.ToString(msg[k]);
-            CaptureRuntimeApiKeyFromMessage(msg);
             SaveConfig();
             SendConfig();
         }
@@ -1316,13 +1280,14 @@ namespace RobloxMcpWebManager
             string exe=GetConfig("tunnelClient"); if(!File.Exists(exe)){Toast("tunnel-client.exe was not found","error","error");return;}
             if(!File.Exists(GetTunnelProfilePath())){Toast("Tunnel profile YAML is missing. Save configuration or configure the tunnel first.","error","warn");return;}
             string key=runtimeApiKeyMemory; string profile=GetConfig("profile");
+            if(String.IsNullOrWhiteSpace(key)){Toast("Set CONTROL_PLANE_API_KEY in the manager's launch environment","error","warn");return;}
             await Task.Run(()=>{
                 try {
                     var psi=new ProcessStartInfo(exe,"run --profile-dir "+Quote(GetTunnelProfileDirectory())+" --profile "+Quote(profile)){WorkingDirectory=GetConfig("repository"),UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-                    if(!String.IsNullOrWhiteSpace(key)) psi.EnvironmentVariables["CONTROL_PLANE_API_KEY"]=key;
+                    psi.EnvironmentVariables["CONTROL_PLANE_API_KEY"]=key;
                     tunnelProcess=new Process{StartInfo=psi,EnableRaisingEvents=true};
-                    tunnelProcess.OutputDataReceived+=(s,e)=>{if(!String.IsNullOrWhiteSpace(e.Data))Send(new Dictionary<string,object>{{"type","tunnelLog"},{"line",e.Data}});};
-                    tunnelProcess.ErrorDataReceived+=(s,e)=>{if(!String.IsNullOrWhiteSpace(e.Data))Send(new Dictionary<string,object>{{"type","tunnelLog"},{"line","ERROR: "+e.Data}});};
+                    tunnelProcess.OutputDataReceived+=(s,e)=>{if(!String.IsNullOrWhiteSpace(e.Data))Send(new Dictionary<string,object>{{"type","tunnelLog"},{"line",e.Data.Replace(key,"[redacted]")}});};
+                    tunnelProcess.ErrorDataReceived+=(s,e)=>{if(!String.IsNullOrWhiteSpace(e.Data))Send(new Dictionary<string,object>{{"type","tunnelLog"},{"line","ERROR: "+e.Data.Replace(key,"[redacted]")}});};
                     tunnelProcess.Exited+=(s,e)=>{Send(new Dictionary<string,object>{{"type","tunnel"},{"running",false}});Send(new Dictionary<string,object>{{"type","tunnelLog"},{"line","Tunnel exited with code "+tunnelProcess.ExitCode}});};
                     tunnelProcess.Start(); tunnelProcess.BeginOutputReadLine(); tunnelProcess.BeginErrorReadLine();
                     Send(new Dictionary<string,object>{{"type","tunnel"},{"running",true}}); Toast("ChatGPT tunnel started","success","ok");
@@ -1349,11 +1314,11 @@ namespace RobloxMcpWebManager
             if(!File.Exists(script)){Toast("Tunnel setup script is missing","error","error");return;}
             if(String.IsNullOrWhiteSpace(GetConfig("tunnelId"))){Toast("Enter a tunnel ID in Setup first","error","warn");return;}
             string key=runtimeApiKeyMemory;
-            if(String.IsNullOrWhiteSpace(key)){Toast("Enter the runtime API key in Setup first","error","warn");return;}
+            if(String.IsNullOrWhiteSpace(key)){Toast("Set CONTROL_PLANE_API_KEY in the manager's launch environment","error","warn");return;}
             Toast("Configuring ChatGPT tunnel profile...","info","info");
             await Task.Run(()=>{
                 string args="-NoProfile -ExecutionPolicy Bypass -File "+Quote(script)+" -SkipProjectSetup -NoPathPrompts -NoStartPrompt -RepositoryDirectory "+Quote(repo)+" -TunnelClientExecutable "+Quote(GetConfig("tunnelClient"))+" -TunnelProfileDirectory "+Quote(GetTunnelProfileDirectory())+" -BridgeAddress "+Quote(GetConfig("address"))+" -ProfileName "+Quote(GetConfig("profile"))+" -TunnelId "+Quote(GetConfig("tunnelId"));
-                var env=new Dictionary<string,string>{{"CONTROL_PLANE_API_KEY",key}}; var r=Run("powershell.exe",args,repo,120000,env); if(r.Code!=0)Toast("Tunnel configuration failed: "+CleanError(r),"error","error");else Toast("ChatGPT tunnel profile configured","success","ok");
+                var env=new Dictionary<string,string>{{"CONTROL_PLANE_API_KEY",key}}; var r=Run("powershell.exe",args,repo,120000,env); if(r.Code!=0)Toast("Tunnel configuration failed: "+CleanError(r).Replace(key,"[redacted]"),"error","error");else Toast("ChatGPT tunnel profile configured","success","ok");
             });
         }
 
