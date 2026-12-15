@@ -26,7 +26,7 @@ public final class TunnelService extends Service {
     private static final String ACTION_STOP = "com.ltseverydayyou.robloxmcpmanager.STOP_TUNNEL";
     private static final String ACTION_RESTART = "com.ltseverydayyou.robloxmcpmanager.RESTART_TUNNEL";
     private static final String EXTRA_PROFILE = "profile";
-    private static final String EXTRA_RUNTIME_KEY = "runtimeKey";
+    private static final String EXTRA_SEALED_KEY = "sealedKey";
     private static final String EXTRA_HEALTH_PORT = "healthPort";
     private static final String CHANNEL = "openai_tunnel";
     private static final int NOTIFICATION_ID = 16385;
@@ -39,9 +39,9 @@ public final class TunnelService extends Service {
     private volatile AndroidConnectProxy controlPlaneProxy;
     private boolean started;
 
-    static void start(Context context, String profile, String runtimeKey, int healthPort) {
+    static void start(Context context, String profile, String sealedKey, int healthPort) {
         Intent intent = new Intent(context, TunnelService.class).setAction(ACTION_START)
-            .putExtra(EXTRA_PROFILE, profile).putExtra(EXTRA_RUNTIME_KEY, runtimeKey)
+            .putExtra(EXTRA_PROFILE, profile).putExtra(EXTRA_SEALED_KEY, sealedKey)
             .putExtra(EXTRA_HEALTH_PORT, healthPort);
         context.startForegroundService(intent);
     }
@@ -93,9 +93,17 @@ public final class TunnelService extends Service {
         if (started) return START_NOT_STICKY;
 
         String profile = intent.getStringExtra(EXTRA_PROFILE);
-        String runtimeKey = intent.getStringExtra(EXTRA_RUNTIME_KEY);
+        String runtimeKey;
+        try {
+            RuntimeKeys keys = new RuntimeKeys(getSharedPreferences("tunnel_credentials", MODE_PRIVATE));
+            runtimeKey = keys.unseal(intent.getStringExtra(EXTRA_SEALED_KEY));
+        } catch (IllegalStateException error) {
+            writeState("ERROR Cannot unlock the tunnel credential. Unlock your phone and retry.");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         int healthPort = intent.getIntExtra(EXTRA_HEALTH_PORT, -1);
-        intent.removeExtra(EXTRA_RUNTIME_KEY);
+        intent.removeExtra(EXTRA_SEALED_KEY);
         if (profile == null || runtimeKey == null || runtimeKey.isEmpty() || healthPort < 1 || healthPort > 65535) {
             writeState("ERROR Profile, health port, or runtime API key was missing.");
             stopSelf();
@@ -135,7 +143,7 @@ public final class TunnelService extends Service {
                  FileWriter log = new FileWriter(logFile, true)) {
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    log.write("[" + Instant.now() + "] " + line + "\n");
+                    log.write("[" + Instant.now() + "] " + line.replace(runtimeKey, "[redacted]") + "\n");
                     log.flush();
                 }
             }

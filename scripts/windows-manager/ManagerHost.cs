@@ -28,7 +28,7 @@ namespace RobloxMcpWebManager
         private readonly WebView2 web = new WebView2();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         private readonly string appDir;
-        private readonly string htmlPath;
+        private readonly string managerUrl;
         private readonly string configDir;
         private readonly string configPath;
         private Dictionary<string, object> config = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
@@ -107,7 +107,7 @@ namespace RobloxMcpWebManager
         public ManagerForm()
         {
             appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
-            htmlPath = Path.Combine(appDir, "manager.html");
+            managerUrl = "https://manager.local/manager.html?ui=" + Sha256File(Path.Combine(appDir, "manager.html"));
             string dataDir = Environment.GetEnvironmentVariable("ROBLOX_MCP_MANAGER_DATA_DIR");
             configDir = String.IsNullOrWhiteSpace(dataDir) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RobloxMcpManager") : Path.GetFullPath(dataDir);
             configPath = Path.Combine(configDir, "web-manager-config.json");
@@ -152,6 +152,7 @@ namespace RobloxMcpWebManager
                 Directory.CreateDirectory(userData);
                 var env = await CoreWebView2Environment.CreateAsync(null, userData);
                 await web.EnsureCoreWebView2Async(env);
+                web.CoreWebView2.Settings.IsPasswordAutosaveEnabled = false;
                 web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                 web.CoreWebView2.Settings.AreDevToolsEnabled = true;
                 web.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -159,7 +160,7 @@ namespace RobloxMcpWebManager
                 web.CoreWebView2.WebMessageReceived += WebMessageReceived;
                 web.CoreWebView2.NewWindowRequested += (_, e) => { e.Handled = true; OpenExternal(e.Uri); };
                 web.CoreWebView2.SetVirtualHostNameToFolderMapping("manager.local", appDir, CoreWebView2HostResourceAccessKind.Allow);
-                web.CoreWebView2.Navigate("https://manager.local/manager.html");
+                web.CoreWebView2.Navigate(managerUrl);
             }
             catch (Exception ex)
             {
@@ -247,11 +248,38 @@ namespace RobloxMcpWebManager
                 return;
             }
             runtimeApiKeyMemory = UnprotectRuntimeApiKey(GetConfig("runtimeApiKeyProtected"));
-            if (String.IsNullOrWhiteSpace(runtimeApiKeyMemory))
+        }
+
+        private void CaptureRuntimeKey(Dictionary<string, object> msg)
+        {
+            object input;
+            if (!msg.TryGetValue("runtimeKey", out input)) return;
+            string key = (input as string ?? "").Trim();
+            if (key.Length == 0) return;
+            if (key.Length > 8192 || Array.Exists(key.ToCharArray(), ch => ch < '!' || ch > '~'))
+                throw new ArgumentException("Enter one runtime API key without spaces.");
+            object save;
+            if (msg.TryGetValue("saveRuntimeApiKey", out save) && true.Equals(save))
             {
-                config["saveRuntimeApiKey"] = false;
-                config.Remove("runtimeApiKeyProtected");
+                byte[] bytes = Encoding.UTF8.GetBytes(key);
+                try
+                {
+                    config["runtimeApiKeyProtected"] = Convert.ToBase64String(ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser));
+                    config["saveRuntimeApiKey"] = true;
+                }
+                finally { Array.Clear(bytes, 0, bytes.Length); }
             }
+            runtimeApiKeyMemory = key;
+        }
+
+        private void ForgetRuntimeKey()
+        {
+            runtimeApiKeyMemory = "";
+            config.Remove("runtimeApiKeyProtected");
+            config["saveRuntimeApiKey"] = false;
+            SaveConfig();
+            SendConfig();
+            Toast("Runtime API key removed", "success", "ok");
         }
 
         private void SaveConfig()
@@ -296,11 +324,13 @@ namespace RobloxMcpWebManager
 
         private void WebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
-            if (!String.Equals(e.Source, "https://manager.local/manager.html", StringComparison.OrdinalIgnoreCase)) return;
+            if (!String.Equals(e.Source, managerUrl, StringComparison.Ordinal)) return;
             try
             {
                 var msg = json.Deserialize<Dictionary<string, object>>(e.TryGetWebMessageAsString());
                 string action = msg.ContainsKey("action") ? Convert.ToString(msg["action"]) : "";
+                if (action == "saveConfig" || action == "startTunnel" || action == "configureTunnel")
+                    CaptureRuntimeKey(msg);
                 switch (action)
                 {
                     case "ready":
@@ -334,6 +364,7 @@ namespace RobloxMcpWebManager
                     case "browseRepository": BrowseRepository(); break;
                     case "browseTunnel": BrowseTunnel(); break;
                     case "browseAntigravityConfig": BrowseAntigravityConfig(); break;
+                    case "forgetRuntimeKey": ForgetRuntimeKey(); break;
                     case "saveConfig": SaveConfigFromMessage(msg); break;
                     case "installNode": _ = InstallNodeAsync(); break;
                     case "installEverything": SaveConfigValuesFromMessage(msg); _ = InstallRepairAsync(); break;
@@ -444,7 +475,9 @@ namespace RobloxMcpWebManager
             Send(new Dictionary<string, object> {
                 ["type"]="config", ["repository"]=GetConfig("repository"), ["address"]=GetConfig("address"),
                 ["tunnelClient"]=GetConfig("tunnelClient"), ["profile"]=GetConfig("profile"), ["tunnelId"]=GetConfig("tunnelId"),
-                ["antigravityConfig"]=GetConfig("antigravityConfig")
+                ["antigravityConfig"]=GetConfig("antigravityConfig"),
+                ["hasRuntimeKey"]=!String.IsNullOrWhiteSpace(runtimeApiKeyMemory),
+                ["saveRuntimeApiKey"]=GetConfigBool("saveRuntimeApiKey")
             });
         }
 
@@ -1280,7 +1313,7 @@ namespace RobloxMcpWebManager
             string exe=GetConfig("tunnelClient"); if(!File.Exists(exe)){Toast("tunnel-client.exe was not found","error","error");return;}
             if(!File.Exists(GetTunnelProfilePath())){Toast("Tunnel profile YAML is missing. Save configuration or configure the tunnel first.","error","warn");return;}
             string key=runtimeApiKeyMemory; string profile=GetConfig("profile");
-            if(String.IsNullOrWhiteSpace(key)){Toast("Set CONTROL_PLANE_API_KEY in the manager's launch environment","error","warn");return;}
+            if(String.IsNullOrWhiteSpace(key)){Toast("Enter the runtime API key in Setup first","error","warn");return;}
             await Task.Run(()=>{
                 try {
                     var psi=new ProcessStartInfo(exe,"run --profile-dir "+Quote(GetTunnelProfileDirectory())+" --profile "+Quote(profile)){WorkingDirectory=GetConfig("repository"),UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -1314,7 +1347,7 @@ namespace RobloxMcpWebManager
             if(!File.Exists(script)){Toast("Tunnel setup script is missing","error","error");return;}
             if(String.IsNullOrWhiteSpace(GetConfig("tunnelId"))){Toast("Enter a tunnel ID in Setup first","error","warn");return;}
             string key=runtimeApiKeyMemory;
-            if(String.IsNullOrWhiteSpace(key)){Toast("Set CONTROL_PLANE_API_KEY in the manager's launch environment","error","warn");return;}
+            if(String.IsNullOrWhiteSpace(key)){Toast("Enter the runtime API key in Setup first","error","warn");return;}
             Toast("Configuring ChatGPT tunnel profile...","info","info");
             await Task.Run(()=>{
                 string args="-NoProfile -ExecutionPolicy Bypass -File "+Quote(script)+" -SkipProjectSetup -NoPathPrompts -NoStartPrompt -RepositoryDirectory "+Quote(repo)+" -TunnelClientExecutable "+Quote(GetConfig("tunnelClient"))+" -TunnelProfileDirectory "+Quote(GetTunnelProfileDirectory())+" -BridgeAddress "+Quote(GetConfig("address"))+" -ProfileName "+Quote(GetConfig("profile"))+" -TunnelId "+Quote(GetConfig("tunnelId"));

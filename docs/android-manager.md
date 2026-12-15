@@ -80,7 +80,7 @@ The service is restartable after ordinary memory-pressure eviction and reloads i
 ChatGPT cannot fetch a service from the phone's `127.0.0.1`. A ChatGPT plugin connection therefore needs an OpenAI tunnel whose runtime is active beside this localhost bridge:
 
 1. Create a tunnel in [OpenAI Platform tunnels](https://platform.openai.com/settings/organization/tunnels) and copy its `tunnel_...` ID.
-2. On a fresh install, use **Import tunnel credential** in Settings and select a local plain-text file containing the restricted OpenAI runtime credential. The app encrypts its copy and leaves the source file in place.
+2. In **Settings** under **ChatGPT tunnel**, paste the restricted **Runtime API key**. **Save API key**, **Doctor** and **Start tunnel** save it using Android Keystore. Leave the field blank for reuse. **Import tunnel credential** still accepts a local text file.
 3. Start the bridge, enter the tunnel ID, and tap **Start tunnel**. Start regenerates the tunnel profile from the displayed tunnel ID and bridge port before running Tunnel Doctor. Wait for `TUNNEL-CLIENT: READY` before connecting the plugin.
 4. Open [ChatGPT Plugins](https://chatgpt.com/plugins), tap **+**, enter a name such as **Roblox MCP**, and select **Connection: Tunnel**.
 5. Select the same tunnel ID, choose **Authentication: No Auth**, review and acknowledge the custom-MCP risk warning, then tap **Create**.

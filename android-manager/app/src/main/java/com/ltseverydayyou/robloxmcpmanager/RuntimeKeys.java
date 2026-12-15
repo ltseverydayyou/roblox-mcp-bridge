@@ -37,9 +37,13 @@ final class RuntimeKeys {
 
     synchronized String resolve(String typed) throws Exception {
         if (typed != null && !typed.trim().isEmpty()) return typed.trim();
-        if (!saved()) throw new IllegalArgumentException("Import a tunnel credential in Settings.");
+        if (!saved()) throw new IllegalArgumentException("Enter a runtime API key or import a credential in Settings.");
+        return unseal(prefs.getString(VALUE, ""));
+    }
+
+    String unseal(String encrypted) {
         try {
-            String[] parts = prefs.getString(VALUE, "").split(":", -1);
+            String[] parts = encrypted.split(":", -1);
             if (parts.length != 3 || !"1".equals(parts[0])) throw new IllegalArgumentException();
             byte[] iv = Base64.getDecoder().decode(parts[1]);
             if (iv.length != 12) throw new IllegalArgumentException();
@@ -48,9 +52,15 @@ final class RuntimeKeys {
             cipher.updateAAD(ALIAS.getBytes(StandardCharsets.UTF_8));
             return new String(cipher.doFinal(Base64.getDecoder().decode(parts[2])), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            prefs.edit().remove(VALUE).commit();
-            throw new IllegalStateException("The saved tunnel credential could not be read. Import it again.");
+            throw new IllegalStateException("The tunnel credential could not be read. Unlock your phone and retry.");
         }
+    }
+
+    static String validate(String value) {
+        String key = value == null ? "" : value.trim();
+        if (key.length() > 8192 || !key.matches("[\\x21-\\x7e]+"))
+            throw new IllegalArgumentException("Enter one runtime API key without spaces.");
+        return key;
     }
 
     static String readCredential(InputStream input) throws IOException {
@@ -63,12 +73,11 @@ final class RuntimeKeys {
             size += read;
         }
         String key = new String(bytes, 0, size, StandardCharsets.UTF_8).trim();
-        if (size == bytes.length || !key.matches("[\\x21-\\x7e]+"))
-            throw new IllegalArgumentException("Select a text file containing one tunnel runtime credential.");
-        return key;
+        if (size == bytes.length) throw new IllegalArgumentException("Credential file is too large.");
+        return validate(key);
     }
 
-    private String seal(String key) throws Exception {
+    String seal(String key) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, source.get(true));
         cipher.updateAAD(ALIAS.getBytes(StandardCharsets.UTF_8));

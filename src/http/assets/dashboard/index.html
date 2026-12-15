@@ -522,6 +522,9 @@
                                 <div class="settings-field"><label for="androidTunnelProfile">Profile</label><input id="androidTunnelProfile" type="text" value="roblox-executor"></div>
                                 <div class="settings-field"><label for="androidTunnelId">Tunnel ID</label><input id="androidTunnelId" type="text" placeholder="tunnel_..."></div>
                             </div>
+                            <div class="settings-field"><label for="androidRuntimeKey">Runtime API key</label><input id="androidRuntimeKey" type="password" placeholder="Paste API key" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+                            <div class="settings-card-desc">Save, Doctor and Start store the entered key with Android Keystore. Leave blank to reuse the saved key.</div>
+                            <div class="settings-card-actions"><button class="settings-test-btn" id="androidSaveRuntimeKey">Save API key</button></div>
                             <div id="androidTunnelStatus" class="settings-test-result"></div>
                         </div>
                         <div class="settings-card-footer"><div class="settings-card-actions"><button class="settings-test-btn" id="androidConfigureTunnelButton">Configure</button><button class="settings-test-btn" id="androidDoctorTunnelButton">Doctor</button><button class="settings-save-btn" id="androidStartTunnelButton">Start tunnel</button><button class="settings-delete-btn" id="androidStopTunnelButton">Stop</button><button class="settings-test-btn" id="androidRestartTunnelButton">Restart</button><button class="settings-test-btn" id="androidTunnelDiagnosticsButton">Open tunnel diagnostics</button></div></div>

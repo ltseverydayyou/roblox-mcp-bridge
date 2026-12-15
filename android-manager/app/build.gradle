@@ -65,6 +65,10 @@ android {
     }
 }
 
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+}
+
 tasks.register("verifyEmbeddedRuntime") {
     doLast {
         def required = [

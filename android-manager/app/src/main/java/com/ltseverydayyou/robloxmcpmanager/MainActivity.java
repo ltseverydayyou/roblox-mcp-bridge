@@ -67,6 +67,7 @@ public final class MainActivity extends Activity {
     private TextView outputView;
     private EditText portField;
     private EditText profileField;
+    private EditText runtimeKeyField;
     private EditText tunnelIdField;
     private CheckBox lanModeCheckbox;
     private TextView lanAddressText;
@@ -343,8 +344,23 @@ public final class MainActivity extends Activity {
         refreshManagerWebViewState();
     }
 
+    private boolean saveTypedKey(String value) {
+        try {
+            tunnelKeys.configure(true, RuntimeKeys.validate(value));
+            refreshManagerWebViewState();
+            return true;
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
     private String tunnelCredential() {
         try {
+            String typed = runtimeKeyField.getText().toString().trim();
+            if (!typed.isEmpty()) {
+                if (!saveTypedKey(typed)) throw new IllegalStateException("Could not save the key. Check your entry and unlock your phone.");
+                runtimeKeyField.setText("");
+            }
             return tunnelKeys.resolve("");
         } catch (Exception error) {
             showMessage("Tunnel unavailable", error.getMessage());
@@ -447,6 +463,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void copyLoader() { runOnUiThread(MainActivity.this::copyLoader); }
         @JavascriptInterface public void copyPcRelay() { runOnUiThread(MainActivity.this::copyPcRelayArguments); }
         @JavascriptInterface public void copyChatGptChecklist() { runOnUiThread(MainActivity.this::copyChatGptChecklist); }
+        @JavascriptInterface public boolean saveRuntimeKey(String key) { return saveTypedKey(key); }
         @JavascriptInterface public void importTunnelCredential() { runOnUiThread(MainActivity.this::importTunnelCredential); }
         @JavascriptInterface public void removeTunnelCredential() { runOnUiThread(MainActivity.this::removeTunnelCredential); }
         @JavascriptInterface public void openTunnels() { runOnUiThread(() -> openUrl(TUNNELS_URL)); }
@@ -597,6 +614,7 @@ public final class MainActivity extends Activity {
         outputView = findViewById(R.id.outputView);
         portField = findViewById(R.id.portField);
         profileField = findViewById(R.id.profileField);
+        runtimeKeyField = findViewById(R.id.runtimeKeyField);
         tunnelIdField = findViewById(R.id.tunnelIdField);
         lanModeCheckbox = findViewById(R.id.lanModeCheckbox);
         lanAddressText = findViewById(R.id.lanAddressText);
@@ -641,6 +659,12 @@ public final class MainActivity extends Activity {
         findViewById(R.id.batteryOptimizationButton).setOnClickListener(v -> requestUnrestrictedBattery());
         findViewById(R.id.appSettingsButton).setOnClickListener(v -> openAppSettings());
         findViewById(R.id.snapshotSupportButton).setOnClickListener(v -> openSnapshotSupportSettings());
+        findViewById(R.id.saveRuntimeKeyButton).setOnClickListener(v -> {
+            if (saveTypedKey(runtimeKeyField.getText().toString())) {
+                runtimeKeyField.setText("");
+                toast("API key saved on this phone");
+            } else toast("Enter a single API key and unlock your phone to save it.");
+        });
         findViewById(R.id.importTunnelCredentialButton).setOnClickListener(v -> importTunnelCredential());
         findViewById(R.id.openTunnelsButton).setOnClickListener(v -> openUrl(TUNNELS_URL));
         findViewById(R.id.openChatGptPluginsButton).setOnClickListener(v -> openChatGptPlugins());
@@ -948,8 +972,9 @@ public final class MainActivity extends Activity {
                 if (doctor.exitCode != 0) {
                     throw new IllegalStateException("Tunnel Doctor failed. Check the built-in console.\n\n" + doctor.output);
                 }
+                String sealedKey = tunnelKeys.seal(runtimeKey);
                 runOnUiThread(() -> {
-                    TunnelService.start(this, profile, runtimeKey, TunnelClient.healthPort(bridgePort));
+                    TunnelService.start(this, profile, sealedKey, TunnelClient.healthPort(bridgePort));
                     appendOutput("\nStarting official OpenAI tunnel-client " + TunnelClient.VERSION + ". Wait for TUNNEL-CLIENT: READY before testing the ChatGPT plugin.");
                     tunnelStatus.postDelayed(() -> refreshTunnelStatus(45), 800);
                 });
@@ -1100,7 +1125,7 @@ public final class MainActivity extends Activity {
     private void copyChatGptChecklist() {
         String checklist = "Roblox MCP → ChatGPT plugin setup\n\n"
             + "1. Create a tunnel and copy its tunnel_... ID:\n" + TUNNELS_URL + "\n\n"
-            + "2. If this installation has no saved credential, select Import tunnel credential in Settings.\n\n"
+            + "2. Enter your runtime API key in Settings or import a saved credential.\n\n"
             + "3. Start Roblox MCP Manager's localhost bridge and start the tunnel with the same ID. Wait for TUNNEL-CLIENT: READY and keep both foreground services running.\n\n"
             + "4. Open ChatGPT Plugins, tap +, choose Connection: Tunnel, select the same tunnel ID, and choose Authentication: No Auth:\n"
             + CHATGPT_PLUGINS_URL + "\n\n"

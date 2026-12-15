@@ -114,7 +114,7 @@ final class TunnelClient {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
-                output.append(line).append('\n');
+                output.append(runtimeKey == null || runtimeKey.isEmpty() ? line : line.replace(runtimeKey, "[redacted]")).append('\n');
                 if (output.length() > 60_000) output.delete(0, output.length() - 45_000);
             }
         }

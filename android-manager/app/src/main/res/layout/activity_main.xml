@@ -95,6 +95,10 @@
             <EditText android:id="@+id/profileField" style="@style/ManagerField" android:hint="roblox-executor" android:inputType="text" />
             <TextView style="@style/FieldLabel" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="TUNNEL ID" />
             <EditText android:id="@+id/tunnelIdField" style="@style/ManagerField" android:hint="tunnel_..." android:inputType="text" />
+            <TextView style="@style/FieldLabel" android:layout_width="match_parent" android:layout_height="wrap_content" android:labelFor="@id/runtimeKeyField" android:text="@string/runtime_key_label" />
+            <EditText android:id="@+id/runtimeKeyField" style="@style/ManagerField" android:hint="@string/runtime_key_hint" android:inputType="textPassword" android:importantForAutofill="no" android:saveEnabled="false" android:imeOptions="flagNoPersonalizedLearning" />
+            <TextView style="@style/HintText" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/runtime_key_storage" />
+            <Button android:id="@+id/saveRuntimeKeyButton" style="@style/ManagerButton.Secondary" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/save_runtime_key" />
             <TextView android:id="@+id/tunnelStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginBottom="8dp" android:text="TUNNEL-CLIENT: NOT STARTED" android:textColor="@color/warning" android:textStyle="bold" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
