@@ -13,8 +13,8 @@ android {
         applicationId "com.ltseverydayyou.robloxmcpmanager"
         minSdk 26
         targetSdk 35
-        versionCode 43
-        versionName "0.6.5"
+        versionCode 44
+        versionName "0.6.6"
         buildConfigField "String", "MCP_VERSION", "\"${rootMcpVersion}\""
 
         ndk {
@@ -51,6 +51,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Shipped APKs are built with the debug variant and the release signing identity;
+            // keep them non-debuggable so Android does not show the "debuggable app" warning.
+            debuggable false
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
