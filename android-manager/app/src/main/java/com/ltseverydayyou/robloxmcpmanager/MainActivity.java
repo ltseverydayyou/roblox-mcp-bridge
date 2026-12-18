@@ -462,6 +462,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void openDashboard() { runOnUiThread(() -> openUrl(managerBaseUrl() + "/")); }
         @JavascriptInterface public void copyLoader() { runOnUiThread(MainActivity.this::copyLoader); }
         @JavascriptInterface public void copyPcRelay() { runOnUiThread(MainActivity.this::copyPcRelayArguments); }
+        @JavascriptInterface public void copyClaudeSetup() { runOnUiThread(MainActivity.this::copyClaudeSetup); }
         @JavascriptInterface public void copyChatGptChecklist() { runOnUiThread(MainActivity.this::copyChatGptChecklist); }
         @JavascriptInterface public boolean saveRuntimeKey(String key) { return saveTypedKey(key); }
         @JavascriptInterface public void importTunnelCredential() { runOnUiThread(MainActivity.this::importTunnelCredential); }
@@ -652,6 +653,7 @@ public final class MainActivity extends Activity {
         findViewById(R.id.dashboardButton).setOnClickListener(v -> openUrl(managerBaseUrl() + "/"));
         findViewById(R.id.copyLoaderButton).setOnClickListener(v -> copyLoader());
         findViewById(R.id.copyPcRelayButton).setOnClickListener(v -> copyPcRelayArguments());
+        findViewById(R.id.copyClaudeSetupButton).setOnClickListener(v -> copyClaudeSetup());
         findViewById(R.id.bridgeLogsButton).setOnClickListener(v -> readLogs());
         findViewById(R.id.refreshGptFilesButton).setOnClickListener(v -> refreshGptFiles());
         findViewById(R.id.clearGptFilesButton).setOnClickListener(v -> confirmClearGptFiles());
@@ -1174,6 +1176,28 @@ public final class MainActivity extends Activity {
         ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         clipboard.setPrimaryClip(ClipData.newPlainText("Roblox MCP PC relay arguments", arguments));
         toast("PC MCP LAN address copied");
+    }
+
+    private void copyClaudeSetup() {
+        if (!lanModeCheckbox.isChecked()) {
+            showMessage("Enable LAN hosting first", "Select the LAN hosting option, stop/start the bridge, then copy the Claude setup.");
+            return;
+        }
+        String ip = findLanIpv4Address();
+        if (ip == null) {
+            showMessage("LAN address unavailable", "Connect the phone and PC to the same Wi-Fi or private VPN, then try again.");
+            return;
+        }
+        String baseUrl = "http://" + ip + ":" + port();
+        String setup = "Roblox MCP - Claude setup (phone bridge over trusted LAN)\n\n"
+            + "Claude Code (run on the PC; replace the path with your roblox-mcp-bridge folder):\n"
+            + "claude mcp add --scope user roblox-mcp -- node \"C:\\path\\to\\roblox-mcp-bridge\\dist\\index.js\" --baseurl " + baseUrl + "\n\n"
+            + "Claude Desktop (add to claude_desktop_config.json, then restart Claude):\n"
+            + "\"roblox-mcp\": {\n  \"command\": \"node\",\n  \"args\": [\"C:\\\\path\\\\to\\\\roblox-mcp-bridge\\\\dist\\\\index.js\", \"--baseurl\", \"" + baseUrl + "\"]\n}\n\n"
+            + "No relay password: use only on a trusted Wi-Fi or private VPN and never port-forward this address.";
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("Roblox MCP Claude setup", setup));
+        toast("Claude setup copied");
     }
 
     private void updateLanAddress() {

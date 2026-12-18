@@ -177,6 +177,7 @@ namespace RobloxMcpWebManager
             config["profile"] = "roblox-executor";
             config["tunnelId"] = "";
             config["antigravityConfig"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "config", "mcp_config.json");
+            config["claudeConfig"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Claude", "claude_desktop_config.json");
             config["saveRuntimeApiKey"] = false;
 
             try
@@ -364,6 +365,7 @@ namespace RobloxMcpWebManager
                     case "browseRepository": BrowseRepository(); break;
                     case "browseTunnel": BrowseTunnel(); break;
                     case "browseAntigravityConfig": BrowseAntigravityConfig(); break;
+                    case "browseClaudeConfig": BrowseClaudeConfig(); break;
                     case "forgetRuntimeKey": ForgetRuntimeKey(); break;
                     case "saveConfig": SaveConfigFromMessage(msg); break;
                     case "installNode": _ = InstallNodeAsync(); break;
@@ -475,7 +477,7 @@ namespace RobloxMcpWebManager
             Send(new Dictionary<string, object> {
                 ["type"]="config", ["repository"]=GetConfig("repository"), ["address"]=GetConfig("address"),
                 ["tunnelClient"]=GetConfig("tunnelClient"), ["profile"]=GetConfig("profile"), ["tunnelId"]=GetConfig("tunnelId"),
-                ["antigravityConfig"]=GetConfig("antigravityConfig"),
+                ["antigravityConfig"]=GetConfig("antigravityConfig"), ["claudeConfig"]=GetConfig("claudeConfig"),
                 ["hasRuntimeKey"]=!String.IsNullOrWhiteSpace(runtimeApiKeyMemory),
                 ["saveRuntimeApiKey"]=GetConfigBool("saveRuntimeApiKey")
             });
@@ -849,9 +851,7 @@ namespace RobloxMcpWebManager
                 SendSource("Updating MCP source...", "Source downloaded; rebuilding bridge", "busy", "BUILDING", .62, true, "Building...", "updateSource");
                 string updater = Path.Combine(repo, "scripts", "install-harnesses.mjs");
                 string updateArgs = Quote(updater) + " --update --yes --plain --server-root " + Quote(repo);
-                string antigravityConfig = GetConfig("antigravityConfig");
-                if (!String.IsNullOrWhiteSpace(antigravityConfig))
-                    updateArgs += " --harness antigravity --antigravity-config " + Quote(antigravityConfig);
+                updateArgs += HarnessConfigArgs();
                 var build = Run("node.exe", updateArgs, repo, 180000);
                 if (build.Code != 0) { SendSource("MCP rebuild failed.", CleanError(build), "bad", "BUILD FAILED", .62, false, "Retry", "checkSource"); Toast("MCP rebuild failed", "error", "error"); return; }
                 SendSource("MCP update complete.", "Source downloaded and bridge build refreshed", "good", "UPDATED", 1, false, "Check again", "checkSource");
@@ -1004,9 +1004,68 @@ namespace RobloxMcpWebManager
             }
         }
 
+        private void BrowseClaudeConfig()
+        {
+            using (var d = new SaveFileDialog())
+            {
+                d.Filter = "JSON config (claude_desktop_config.json)|claude_desktop_config.json|JSON files (*.json)|*.json|All files (*.*)|*.*";
+                d.FileName = "claude_desktop_config.json";
+                string current = GetConfig("claudeConfig");
+                if (!String.IsNullOrWhiteSpace(current))
+                {
+                    string directory = Path.GetDirectoryName(current);
+                    if (!String.IsNullOrWhiteSpace(directory) && Directory.Exists(directory)) d.InitialDirectory = directory;
+                    string name = Path.GetFileName(current);
+                    if (!String.IsNullOrWhiteSpace(name)) d.FileName = name;
+                }
+                if (d.ShowDialog(this) == DialogResult.OK)
+                {
+                    config["claudeConfig"] = d.FileName;
+                    SaveConfig();
+                    SendConfig();
+                    _ = ApplyClaudeConfigAsync();
+                }
+            }
+        }
+
+        private string HarnessConfigArgs()
+        {
+            var ids = new List<string>();
+            string args = "";
+            string antigravityConfig = GetConfig("antigravityConfig");
+            if (!String.IsNullOrWhiteSpace(antigravityConfig)) { ids.Add("antigravity"); args += " --antigravity-config " + Quote(antigravityConfig); }
+            string claudeConfig = GetConfig("claudeConfig");
+            if (!String.IsNullOrWhiteSpace(claudeConfig)) { ids.Add("claude-desktop"); args += " --claude-config " + Quote(claudeConfig); }
+            return ids.Count == 0 ? "" : " --harness " + String.Join(",", ids.ToArray()) + args;
+        }
+
+        private async Task ApplyClaudeConfigAsync()
+        {
+            string configPath = GetConfig("claudeConfig");
+            if (String.IsNullOrWhiteSpace(configPath)) return;
+            string repo = GetConfig("repository");
+            string installer = Path.Combine(repo, "scripts", "install-harnesses.mjs");
+            string serverEntry = Path.Combine(repo, "dist", "index.js");
+            if (!File.Exists(installer) || !File.Exists(serverEntry))
+            {
+                Toast("Claude path saved. Build or repair the MCP before applying its config.", "info", "info");
+                return;
+            }
+            await Task.Run(() => {
+                string args = Quote(installer)
+                    + " --yes --plain --no-manager --server-root " + Quote(repo)
+                    + " --configure-harness claude-desktop --claude-config " + Quote(configPath);
+                var result = Run("node.exe", args, repo, 30000);
+                if (result.Code != 0)
+                    Toast("Claude MCP config update failed: " + CleanError(result), "error", "error");
+                else
+                    Toast("Claude MCP config updated with this bridge's dist/index.js", "success", "ok");
+            });
+        }
+
         private void SaveConfigValuesFromMessage(Dictionary<string, object> msg)
         {
-            foreach (string k in new[] {"repository","address","tunnelClient","profile","tunnelId","antigravityConfig"})
+            foreach (string k in new[] {"repository","address","tunnelClient","profile","tunnelId","antigravityConfig","claudeConfig"})
                 if (msg.ContainsKey(k)) config[k] = Convert.ToString(msg[k]);
             SaveConfig();
             SendConfig();
@@ -1017,6 +1076,7 @@ namespace RobloxMcpWebManager
             SaveConfigValuesFromMessage(msg);
             SendStatus(); _ = CheckSourceAsync(true); Toast("Manager configuration saved", "success", "ok");
             _ = ApplyAntigravityConfigAsync();
+            _ = ApplyClaudeConfigAsync();
             _ = ApplyTunnelProfileAsync();
         }
 
@@ -1174,9 +1234,7 @@ namespace RobloxMcpWebManager
                     if (!File.Exists(installer)) { Toast("MCP installer script is missing. Re-clone or repair the repository first.", "error", "error"); return; }
                     Toast("Installing dependencies and rebuilding the MCP...", "info", "info");
                     string installArgs = Quote(installer) + " --yes --plain --no-manager --server-root " + Quote(repo);
-                    string antigravityConfig = GetConfig("antigravityConfig");
-                    if (!String.IsNullOrWhiteSpace(antigravityConfig))
-                        installArgs += " --harness antigravity --antigravity-config " + Quote(antigravityConfig);
+                    installArgs += HarnessConfigArgs();
                     var install = Run("node.exe", installArgs, repo, 180000);
                     if (install.Code != 0) { Toast("MCP install / repair failed: " + CleanError(install), "error", "error"); return; }
                     Toast("MCP dependencies and build are ready", "success", "ok");

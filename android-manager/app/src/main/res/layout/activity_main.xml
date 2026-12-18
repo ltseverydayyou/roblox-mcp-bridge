@@ -63,6 +63,7 @@
                 <Button android:id="@+id/copyLoaderButton" style="@style/ManagerButton.Secondary" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Copy executor code" />
             </LinearLayout>
             <Button android:id="@+id/copyPcRelayButton" style="@style/ManagerButton.Secondary" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Copy PC MCP relay arguments" />
+            <Button android:id="@+id/copyClaudeSetupButton" style="@style/ManagerButton.Secondary" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Copy Claude setup (Code / Desktop)" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">

@@ -49,3 +49,12 @@ Click the MCP icon (hammer) in the chat input area. You should see `roblox-mcp` 
 - Check that the path in the config is correct
 - Ensure Node.js ≥ 18 is installed
 - Check the logs at `~/Library/Logs/Claude/` (macOS) or the Claude folders under `%APPDATA%` and `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude` (Windows)
+
+## Windows manager
+
+The Windows manager's **Setup** tab has a **Claude Desktop MCP config** field (default %APPDATA%\Claude\claude_desktop_config.json). Browse to or save a path and the manager writes this bridge's dist/index.js into that file's mcpServers section; Install / repair and MCP source updates re-apply it. Restart Claude Desktop afterwards. For the Microsoft Store build, browse to its LocalCache\Roaming\Claude config instead.
+
+## Android manager
+
+With LAN hosting enabled, **Copy Claude setup (Code / Desktop)** copies a ready-made claude mcp add command and a Claude Desktop JSON entry that point a PC Claude client at the phone bridge via --baseurl.
+

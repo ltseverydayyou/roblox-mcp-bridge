@@ -146,8 +146,9 @@ input, textarea, .terminal-output { user-select:text; }
       <div class="settings-field"><label>Tunnel profile</label><input id="tunnelProfile" type="text" value="roblox-executor"></div>
       <div class="settings-field"><label>Tunnel ID</label><input id="tunnelId" type="text" placeholder="tunnel_..."></div>
       <div class="settings-field"><label>Antigravity MCP config</label><div class="manager-inline-field"><input id="antigravityConfig" type="text" placeholder="%USERPROFILE%\.gemini\config\mcp_config.json"><button class="settings-test-btn" data-action="browseAntigravityConfig">Browse</button></div></div>
+      <div class="settings-field"><label>Claude Desktop MCP config</label><div class="manager-inline-field"><input id="claudeConfig" type="text" placeholder="%APPDATA%\Claude\claude_desktop_config.json"><button class="settings-test-btn" data-action="browseClaudeConfig">Browse</button></div></div>
       <div class="settings-field"><label for="runtimeKey">Runtime API key</label><input id="runtimeKey" type="password" placeholder="Paste API key" autocomplete="off" autocapitalize="off" spellcheck="false"><label class="settings-toggle-row" style="margin-top:8px"><div class="toggle-switch"><input type="checkbox" id="saveRuntimeApiKey"><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Remember with Windows encryption</span></label><div class="settings-card-desc">Leave blank to reuse the current key. An unchecked replacement lasts for this session only.</div><button class="settings-test-btn" id="forgetRuntimeKey" hidden>Remove API key</button></div>
-    </div></div><div class="settings-card-footer"><span class="settings-card-footer-hint">Selecting or saving an Antigravity config path applies this bridge to that JSON.</span><div class="settings-card-actions"><button class="settings-test-btn" data-action="restartAdmin">Restart as admin</button><button class="settings-test-btn" data-action="installNode">Install / update Node.js</button><button class="settings-test-btn" data-action="installTunnelClient">Install tunnel client</button><button class="settings-test-btn" data-action="installEverything">Install / repair</button><button class="settings-save-btn" id="saveConfigBtn">Save configuration</button></div></div></div>
+    </div></div><div class="settings-card-footer"><span class="settings-card-footer-hint">Selecting or saving an Antigravity or Claude config path applies this bridge to that JSON.</span><div class="settings-card-actions"><button class="settings-test-btn" data-action="restartAdmin">Restart as admin</button><button class="settings-test-btn" data-action="installNode">Install / update Node.js</button><button class="settings-test-btn" data-action="installTunnelClient">Install tunnel client</button><button class="settings-test-btn" data-action="installEverything">Install / repair</button><button class="settings-save-btn" id="saveConfigBtn">Save configuration</button></div></div></div>
     <div class="settings-card">
       <div class="settings-card-body">
         <div class="settings-card-title">Manager appearance</div>
@@ -206,7 +207,7 @@ function setBridgeState(m){
 }
 function setView(name){document.querySelectorAll('.manager-view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name));document.querySelectorAll('.sidebar-item').forEach(b=>b.classList.toggle('sidebar-item--active',b.dataset.view===name));$('topbarSection').textContent=({dashboard:'Dashboard',setup:'Setup',tunnel:'ChatGPT Tunnel',logs:'Logs'})[name]||name;}
 document.querySelectorAll('.sidebar-item').forEach(b=>b.onclick=()=>setView(b.dataset.view));
-function managerConfigPayload(){return {repository:$('repositoryPath').value,address:$('bridgeAddress').value,tunnelClient:$('tunnelClient').value,profile:$('tunnelProfile').value,tunnelId:$('tunnelId').value,antigravityConfig:$('antigravityConfig').value};}
+function managerConfigPayload(){return {repository:$('repositoryPath').value,address:$('bridgeAddress').value,tunnelClient:$('tunnelClient').value,profile:$('tunnelProfile').value,tunnelId:$('tunnelId').value,antigravityConfig:$('antigravityConfig').value,claudeConfig:$('claudeConfig').value};}
 function sendTunnelConfig(action){
  const config=managerConfigPayload(),field=$('runtimeKey');
  const key=field.value.trim();
@@ -316,7 +317,7 @@ window.managerReceive = m => { if(typeof m==='string') try{m=JSON.parse(m)}catch
     $('managerRiskMode').checked = m.enabled === true;
     $('managerRiskMode').disabled = false;
     break;
- case 'config': $('repositoryPath').value=m.repository||'';$('bridgeAddress').value=m.address||'localhost:16384';$('tunnelClient').value=m.tunnelClient||'';$('tunnelProfile').value=m.profile||'roblox-executor';$('tunnelId').value=m.tunnelId||'';$('antigravityConfig').value=m.antigravityConfig||'';
+ case 'config': $('repositoryPath').value=m.repository||'';$('bridgeAddress').value=m.address||'localhost:16384';$('tunnelClient').value=m.tunnelClient||'';$('tunnelProfile').value=m.profile||'roblox-executor';$('tunnelId').value=m.tunnelId||'';$('antigravityConfig').value=m.antigravityConfig||'';$('claudeConfig').value=m.claudeConfig||'';
     $('runtimeKey').placeholder=m.hasRuntimeKey?'Key available - paste to replace':'Paste API key';
     $('forgetRuntimeKey').hidden=!m.hasRuntimeKey&&!m.saveRuntimeApiKey;
     if(!$('saveRuntimeApiKey').dataset.ready){$('saveRuntimeApiKey').checked=!!m.saveRuntimeApiKey;$('saveRuntimeApiKey').dataset.ready='1';}
@@ -327,7 +328,7 @@ window.managerReceive = m => { if(typeof m==='string') try{m=JSON.parse(m)}catch
  case 'bridgeLog': addLog('info',m.line||'');break;
  case 'tunnel': $('statTunnel').textContent=m.running?'Running':'Stopped';$('tunnelState').textContent=m.running?'Running':'Stopped';$('tunnelDot').classList.toggle('running',!!m.running);break;
  case 'tunnelLog': $('tunnelOutput').textContent+='['+new Date().toLocaleTimeString([], {hour12:false})+'] '+m.line+'\n';$('tunnelOutput').scrollTop=$('tunnelOutput').scrollHeight;break;
- case 'path': if(m.target==='repository')$('repositoryPath').value=m.value||'';if(m.target==='tunnel')$('tunnelClient').value=m.value||'';if(m.target==='antigravityConfig')$('antigravityConfig').value=m.value||'';break;
+ case 'path': if(m.target==='repository')$('repositoryPath').value=m.value||'';if(m.target==='tunnel')$('tunnelClient').value=m.value||'';if(m.target==='antigravityConfig')$('antigravityConfig').value=m.value||'';if(m.target==='claudeConfig')$('claudeConfig').value=m.value||'';break;
  }};
 window.addEventListener('DOMContentLoaded',()=>{send('ready');setTimeout(()=>send('checkSource'),300);});
 </script>

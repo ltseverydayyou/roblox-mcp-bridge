@@ -3738,6 +3738,8 @@ function gooseConfigPath() {
 }
 
 function claudeDesktopConfigPaths() {
+  const configured = getArgValue("--claude-config") || process.env.ROBLOX_MCP_CLAUDE_CONFIG;
+  if (configured) return [path.resolve(expandHome(configured))];
   if (process.platform === "win32") {
     return uniquePaths([
       path.join(process.env.APPDATA || homePath("AppData", "Roaming"), "Claude", "claude_desktop_config.json"),
