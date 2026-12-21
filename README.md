@@ -487,13 +487,17 @@ Have a suggestion or need help? Join the [Discord server](https://discord.gg/FJc
 
 > **This server allows arbitrary code execution.** Only use with AI clients you trust. Port `16384` has no authentication and binds only to localhost by default — **never expose it to the internet.** For cross-machine setups, opt in to a network bind only on a trusted LAN/VPN or use an SSH tunnel. See [Advanced](docs/advanced.md) for details.
 
-## GitLab releases
+## Releases
+
+The [GitHub releases](https://github.com/ltseverydayyou/roblox-mcp-bridge/releases) include the imported APKs, Windows builds, runtime bundles and checksums.
+
+### Original GitLab pipeline
 
 GitLab CI builds and publishes the Windows EXE, Android APK, and rolling Android runtime. Run a pipeline on `main` with `PUBLISH_APPS=1` to build both managers. Ordinary `main` pipelines verify the source and publish the runtime channel. The Windows and Android builds use GitLab's Windows hosted runners; verification and publishing use Linux hosted runners.
 
 Before publishing Android, add `ANDROID_SIGNING_KEYSTORE_B64` under **Settings → CI/CD → Variables** as a masked and hidden variable containing the existing release keystore encoded as base64. Keep it private. The pipeline refuses to create a replacement signing key, verifies the APK signing identity, and removes the temporary keystore after the build. Existing installs require the original key for a compatible in-place update.
 
-Downloads live in the GitLab generic package registry and are linked from [Releases](https://github.com/ltseverydayyou/roblox-mcp-bridge/releases). Each asset includes `.sha256` and `.json` metadata with its exact SHA-256 and size. Both managers verify downloaded bytes before installation. Installed Windows managers also migrate this project's old GitHub source remote to GitLab automatically.
+The original pipeline stores downloads in the GitLab generic package registry. Each asset includes `.sha256` and `.json` metadata with its exact SHA-256 and size. Both managers verify downloaded bytes before installation. Installed Windows managers also migrate this project's old GitHub source remote to GitLab automatically.
 
 ## License
 

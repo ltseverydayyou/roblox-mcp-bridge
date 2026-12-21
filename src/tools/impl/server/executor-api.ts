@@ -5,7 +5,7 @@ import { registerBridgeTool } from "../../register.js";
 import { toolTextResponse } from "../../factory.js";
 import { readReferenceBody } from "./roblox-api-resources.js";
 
-const indexUrl = "https://gitlab.com/ltseverydayyou/ltseverydayyou.gitlab.io/-/raw/main/scripts/executor-api-docs.json";
+const indexUrl = "https://raw.githubusercontent.com/ltseverydayyou/ltseverydayyou.github.io/main/scripts/executor-api-docs.json";
 const maxBytes = 32 * 1024;
 const indexSchema = z.object({
   schemaVersion: z.literal(1),

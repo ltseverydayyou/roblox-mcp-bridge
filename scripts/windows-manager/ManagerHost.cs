@@ -358,8 +358,8 @@ namespace RobloxMcpWebManager
                     case "reloadBridge": _ = ReloadBridgeAsync(); break;
                     case "copyLoader": _ = CopyLoaderAsync(); break;
                     case "openDashboard": OpenDashboard(); break;
-                    case "openGithub": OpenExternal("https://gitlab.com/ltseverydayyou/roblox-mcp-bridge"); break;
-                    case "openRelease": OpenExternal("https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/releases"); break;
+                    case "openGithub": OpenExternal("https://github.com/ltseverydayyou/roblox-mcp-bridge"); break;
+                    case "openRelease": OpenExternal("https://github.com/ltseverydayyou/roblox-mcp-bridge/releases"); break;
                     case "checkManagerUpdate": managerUpdateChecked = false; _ = CheckManagerUpdateAsync(true); break;
                     case "updateManager": _ = InstallManagerUpdateAsync(); break;
                     case "browseRepository": BrowseRepository(); break;
@@ -790,7 +790,7 @@ namespace RobloxMcpWebManager
                 || String.Equals(url, "git@github.com:ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase)
                 || String.Equals(url, "ssh://git@github.com/ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase))
             {
-                var result = Run("git.exe", "remote set-url origin https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git", repo, 5000);
+                var result = Run("git.exe", "remote set-url origin https://github.com/ltseverydayyou/roblox-mcp-bridge.git", repo, 5000);
                 if (result.Code != 0) throw new InvalidOperationException("Could not migrate the MCP source remote to GitLab: " + CleanError(result));
             }
         }
@@ -1227,7 +1227,7 @@ namespace RobloxMcpWebManager
                         if (Directory.Exists(repo) && Directory.GetFileSystemEntries(repo).Length > 0) throw new InvalidOperationException("The selected repository folder is not empty and is not a Roblox MCP checkout.");
                         if (Directory.Exists(repo)) Directory.Delete(repo, true);
                         Toast("Cloning the Roblox MCP repository...", "info", "info");
-                        var clone = Run("git.exe", "clone https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git " + Quote(repo), parent, 180000);
+                        var clone = Run("git.exe", "clone https://github.com/ltseverydayyou/roblox-mcp-bridge.git " + Quote(repo), parent, 180000);
                         if (clone.Code != 0) { Toast("Repository clone failed: " + CleanError(clone), "error", "error"); return; }
                     }
                     string installer = Path.Combine(repo, "scripts", "install-harnesses.mjs");

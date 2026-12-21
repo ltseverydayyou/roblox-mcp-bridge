@@ -19,7 +19,7 @@ import {
 } from "../src/shared/autoexec.mjs";
 
 const DEFAULT_SERVER_NAME = "roblox-mcp";
-const MAIN_REPO_URL = "https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git";
+const MAIN_REPO_URL = "https://github.com/ltseverydayyou/roblox-mcp-bridge.git";
 const SERVER_NAME = normalizeServerName(getArgValue("--server-name") || process.env.ROBLOX_MCP_SERVER_NAME || DEFAULT_SERVER_NAME);
 const SCRIPT_REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SERVER_ROOT_ARG = getArgValue("--server-root");

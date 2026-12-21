@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer } from "../dist/mcp-server.js";
 
-const docsUrl = "https://gitlab.com/ltseverydayyou/ltseverydayyou.gitlab.io/-/raw/main/scripts/executor-api-docs.json";
+const docsUrl = "https://raw.githubusercontent.com/ltseverydayyou/ltseverydayyou.github.io/main/scripts/executor-api-docs.json";
 
 async function connect(t) {
   const [ct, st] = InMemoryTransport.createLinkedPair();
