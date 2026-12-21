@@ -1,0 +1,1 @@
+export const SERVER_VERSION = "2.8.1";

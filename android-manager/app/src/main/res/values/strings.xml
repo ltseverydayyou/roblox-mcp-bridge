@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_screenshot_description">Allows the Roblox MCP screenshot tool to capture the current Android display while the service is enabled.</string>
+    <string name="runtime_key_label">RUNTIME API KEY</string>
+    <string name="runtime_key_hint">Leave blank to reuse saved key</string>
+    <string name="runtime_key_storage">Save, Doctor and Start store your key with Android Keystore.</string>
+    <string name="save_runtime_key">Save API key</string>
+</resources>

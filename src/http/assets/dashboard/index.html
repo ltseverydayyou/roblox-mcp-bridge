@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Roblox MCP — Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/dashboard.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js" defer></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/languages/lua.min.js" defer></script>
+</head>
+<body>
+    <!-- ─── Top navbar ─────────────────────────────────────── -->
+    <nav class="topbar">
+        <div class="topbar-left">
+            <div class="topbar-client-selector" id="clientSelectorBtn">
+                <div class="client-selector-avatar" id="clientSelectorAvatar">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 1 0-16 0"/></svg>
+                </div>
+                <span class="client-selector-name" id="clientSelectorName">Select Client</span>
+                <svg class="client-selector-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+        </div>
+        <div class="topbar-center">
+            <button class="topbar-back" id="topbarBack" style="display:none" title="Back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5"/><polyline points="12 19 5 12 12 5"/></svg></button>
+            <span class="topbar-section" id="topbarSection">Clients</span>
+        </div>
+        <div class="topbar-right">
+            <button class="mobile-nav-toggle" id="mobileNavToggle" type="button" aria-label="Open navigation" aria-controls="mainSidebar" aria-expanded="false">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+            </button>
+        </div>
+    </nav>
+
+    <!-- ─── Client selector dropdown ───────────────────────── -->
+    <div class="client-dropdown" id="clientDropdown">
+        <div class="client-dropdown-search-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input type="text" class="client-dropdown-search" id="clientDropdownSearch" placeholder="Find Client..." autocomplete="off">
+        </div>
+        <div class="client-dropdown-list" id="clientDropdownList">
+            <div class="client-dropdown-empty">No clients connected</div>
+        </div>
+    </div>
+    <!-- Hidden elements kept for JS compatibility -->
+    <div id="topbarStatus" style="display:none"><div class="status-dot"></div><span></span></div>
+    <div id="topbarRole" style="display:none"></div>
+
+    <!-- ─── Main layout ───────────────────────────────────── -->
+    <button class="mobile-nav-scrim" id="mobileNavScrim" type="button" aria-label="Close navigation"></button>
+
+    <div class="layout">
+        <!-- Sidebar -->
+        <aside class="sidebar" id="mainSidebar">
+            <nav class="sidebar-nav" id="sidebarNavHome">
+                <button class="sidebar-item sidebar-item--active" data-view="clients"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Clients</button>
+                <button class="sidebar-item" data-view="server"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><circle cx="6" cy="6" r="1"/><circle cx="6" cy="18" r="1"/></svg>Server</button>
+                <button class="sidebar-item" data-view="server-logs"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Logs</button>
+                <button class="sidebar-item" data-view="settings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</button>
+            </nav>
+            <nav class="sidebar-nav" id="sidebarNavClient" style="display:none">
+                <button class="sidebar-item sidebar-item--active" data-view="overview"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Overview</button>
+                <button class="sidebar-item" id="navExplorer" data-view="explorer"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="13" height="6" rx="1"/><rect x="9" y="15" width="13" height="6" rx="1"/><path d="M2 3v15h7M2 6h7"/></svg>Explorer</button>
+                <button class="sidebar-item" data-view="scripts"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>Scripts</button>
+                <button class="sidebar-item" data-view="nil-instances"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>Nil Instances</button>
+                <button class="sidebar-item" data-view="tools"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>Tools</button>
+            </nav>
+            <div class="sidebar-footer">
+                <div class="sidebar-footer-row">
+                    <div class="sidebar-uptime">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        <span id="uptimeChip">00:00:00</span>
+                    </div>
+                    <a class="sidebar-link" href="https://github.com/ltseverydayyou/roblox-mcp-bridge" target="_blank" rel="noopener" title="Project repository">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>
+                    </a>
+                </div>
+                <div class="sidebar-credit">Forked from <a href="https://gitlab.com/upio/roblox-executor-mcp" target="_blank" rel="noopener">notpoiu/upio's original MCP</a>.</div>
+            </div>
+        </aside>
+
+        <!-- Main content -->
+        <main class="main-content">
+            <div class="update-banner" id="updateBanner" hidden>
+                <div class="update-banner-icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 1-15.3 6.4L3 16"/><path d="M3 21v-5h5"/><path d="M3 12A9 9 0 0 1 18.3 5.6L21 8"/><path d="M21 3v5h-5"/></svg>
+                </div>
+                <div class="update-banner-copy">
+                    <strong id="updateBannerTitle">Update available</strong>
+                    <span id="updateBannerMessage"></span>
+                </div>
+                <button class="update-banner-action" id="updateCopyBtn" type="button">Copy update command</button>
+                <button class="update-banner-dismiss" id="updateDismissBtn" type="button" aria-label="Dismiss update notification">×</button>
+            </div>
+            <!-- ─── No client view (like Vercel project picker) ─── -->
+            <div class="view view--no-client" id="viewClients">
+                <div class="no-client-wrapper">
+                    <div class="no-client-icon">
+                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                            <path d="M2 17l10 5 10-5"/>
+                            <path d="M2 12l10 5 10-5"/>
+                        </svg>
+                    </div>
+                    <h2 class="no-client-title">Continue to Dashboard</h2>
+                    <p class="no-client-sub">Choose a client to continue</p>
+                    <div class="no-client-search-row">
+                        <div class="no-client-search-wrap">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                            <input type="text" class="no-client-search" id="noClientSearch" placeholder="Find Client..." autocomplete="off">
+                        </div>
+                        <button class="no-client-add-btn" id="addClientBtn" type="button">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                            Add Client
+                        </button>
+                    </div>
+                    <div class="no-client-list" id="noClientList">
+                        <div class="no-client-empty">
+                            <div class="no-client-empty-icon">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></svg>
+                            </div>
+                            <span>No clients connected</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ─── Overview view ─────────────────────────────── -->
+            <div class="view view--overview" id="viewOverview" style="display:none">
+                <!-- Client info hero -->
+                <div class="overview-hero">
+                    <div class="overview-hero-left">
+                        <div class="overview-avatar" id="overviewAvatar">
+                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 1 0-16 0"/></svg>
+                        </div>
+                        <div class="overview-meta">
+                            <h1 class="overview-username" id="overviewUsername">—</h1>
+                            <p class="overview-place" id="overviewPlace">—</p>
+                        </div>
+                    </div>
+                    <div class="overview-hero-right">
+                        <div class="overview-transport" id="overviewTransport">WS</div>
+                    </div>
+                </div>
+
+                <!-- Info cards row -->
+                <div class="overview-cards">
+                    <div class="info-card">
+                        <div class="info-card-label">Client ID</div>
+                        <div class="info-card-value info-card-value--mono" id="overviewClientId">—</div>
+                    </div>
+                    <div class="info-card">
+                        <div class="info-card-label">Place ID</div>
+                        <div class="info-card-value info-card-value--mono" id="overviewPlaceId">—</div>
+                    </div>
+                    <div class="info-card">
+                        <div class="info-card-label">User ID</div>
+                        <div class="info-card-value info-card-value--mono" id="overviewUserId">—</div>
+                    </div>
+                    <div class="info-card">
+                        <div class="info-card-label">Job ID</div>
+                        <div class="info-card-value info-card-value--mono" id="overviewJobId">—</div>
+                    </div>
+                    <div class="info-card">
+                        <div class="info-card-label">Executor</div>
+                        <div class="info-card-value" id="overviewExecutor">—</div>
+                    </div>
+                    <div class="info-card">
+                        <div class="info-card-label">Executor Version</div>
+                        <div class="info-card-value info-card-value--mono" id="overviewExecutorVersion">—</div>
+                    </div>
+                    <div class="info-card">
+                        <div class="info-card-label">Roblox Version</div>
+                        <div class="info-card-value info-card-value--mono" id="overviewRobloxVersion">—</div>
+                    </div>
+                    <div class="info-card">
+                        <div class="info-card-label">Platform</div>
+                        <div class="info-card-value" id="overviewPlatform">—</div>
+                    </div>
+                </div>
+
+                <!-- Status tiles -->
+                <div class="overview-tiles">
+                    <div class="status-tile">
+                        <div class="status-tile-header">
+                            <span class="status-tile-title">Connection</span>
+                            <span class="status-tile-badge status-tile-badge--green" id="connBadge">Active</span>
+                        </div>
+                        <div class="status-tile-body">
+                            <div class="status-tile-stat">
+                                <span class="status-tile-stat-label">Transport</span>
+                                <span class="status-tile-stat-value" id="tileTransport">WebSocket</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="status-tile">
+                        <div class="status-tile-header">
+                            <span class="status-tile-title">Activity</span>
+                        </div>
+                        <div class="status-tile-body">
+                            <div class="status-tile-stat">
+                                <span class="status-tile-stat-label">Scripts Synced</span>
+                                <span class="status-tile-stat-value" id="overviewScriptsSynced">0</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ─── Server Logs view (home mode) ─────────────── -->
+            <div class="view view--logs" id="viewServerLogs" style="display:none">
+                <div class="logs-header">
+                    <h2 class="logs-title">Server Logs</h2>
+                    <div class="logs-controls">
+                        <button class="logs-btn logs-btn--live" id="serverLogsLiveBtn">
+                            <div class="logs-live-dot"></div>
+                            Live
+                        </button>
+                        <button class="logs-btn" id="serverLogsClearBtn">Clear</button>
+                    </div>
+                </div>
+                <div class="logs-table-wrap">
+                    <div class="logs-table-header" style="grid-template-columns: 160px 80px 1fr">
+                        <div class="logs-col logs-col--time">Time</div>
+                        <div class="logs-col logs-col--type">Level</div>
+                        <div class="logs-col logs-col--message">Message</div>
+                    </div>
+                    <div class="logs-table-body" id="serverLogsTableBody">
+                        <div class="logs-empty">No server logs yet</div>
+                    </div>
+                </div>
+            </div>
+
+
+            <!-- ─── Scripts view (client mode) ──────────────── -->
+            <div class="view" id="viewScripts" style="display:none">
+                <div class="scripts-header">
+                    <div>
+                        <h2 class="scripts-title">Scripts</h2>
+                        <p class="scripts-sub">Indexed scripts from the connected client</p>
+                    </div>
+                </div>
+
+                <div class="scripts-layout">
+                    <div class="scripts-main">
+                        <!-- File browser -->
+                        <div class="scripts-browser">
+                            <div class="scripts-toolbar">
+                                <div class="scripts-search-wrap">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                                    <input type="text" class="scripts-search" id="scriptsSearch" placeholder="Search files or code..." autocomplete="off">
+                                </div>
+                                <div class="scripts-toolbar-right">
+                                    <span class="scripts-count" id="scriptsCount">0 scripts</span>
+                                    <button class="scripts-export-btn" id="scriptsExportBtn" type="button" title="Export all stored scripts as a zip" disabled>
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                                        <span>Export</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="scripts-breadcrumb" id="scriptsBreadcrumb"></div>
+
+                            <!-- File list mode -->
+                            <div id="scriptsFileMode">
+                                <div class="scripts-file-header">
+                                    <div class="scripts-fh-name">Name</div>
+                                    <div class="scripts-fh-meta">Lines</div>
+                                    <div class="scripts-fh-meta">Size</div>
+                                    <div class="scripts-fh-meta scripts-fh-actions"></div>
+                                </div>
+                                <div class="scripts-file-list" id="scriptsFileList">
+                                    <div class="logs-empty">No scripts indexed yet</div>
+                                </div>
+                            </div>
+
+                            <!-- File row context menu -->
+                            <div class="scripts-menu-dropdown scripts-file-menu" id="scriptsFileMenu">
+                                <button class="scripts-menu-item" data-action="edit">Edit</button>
+                                <button class="scripts-menu-item" data-action="open">Open</button>
+                                <button class="scripts-menu-item" data-action="reindex">Index / Re-index</button>
+                            </div>
+
+                            <!-- Code viewer mode -->
+                            <div id="scriptsCodeMode" style="display:none">
+                                <div class="scripts-code-bar">
+                                    <div class="scripts-code-tabs">
+                                        <button class="scripts-code-tab scripts-code-tab--active" data-tab="code">Code</button>
+                                        <button class="scripts-code-tab" data-tab="edit">Edit</button>
+                                    </div>
+                                    <div class="scripts-code-bar-right">
+                                        <button class="scripts-code-save-btn" id="scriptsCodeSaveBtn" style="display:none">Save</button>
+                                        <span class="scripts-code-info" id="scriptsCodeInfo"></span>
+                                        <button class="scripts-menu-btn" id="scriptsCodeMenuBtn" title="Actions">
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+                                        </button>
+                                        <div class="scripts-menu-dropdown" id="scriptsCodeMenu">
+                                            <button class="scripts-menu-item" data-action="copy-source">Copy Source</button>
+                                            <button class="scripts-menu-item" data-action="reindex">Re-index</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="scripts-code-wrap" id="scriptsCodeView">
+                                    <div class="scripts-code-inner">
+                                        <div class="scripts-code-gutter" id="scriptsCodeGutter"></div>
+                                        <pre class="scripts-code-pre"><code class="language-lua" id="scriptsCodeBody" spellcheck="false"></code></pre>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="scripts-sidebar">
+                        <div class="sidebar-section">
+                            <h3 class="sidebar-section-title">Script decompilation</h3>
+                            <div class="scripts-mapping-controls">
+                                <label for="scriptDecompileMethod">Executor method</label>
+                                <select id="scriptDecompileMethod" class="settings-input">
+                                    <option value="builtin">decompile() only</option>
+                                    <option value="bytecode">getscriptbytecode() only</option>
+                                    <option value="auto">decompile() then bytecode fallback</option>
+                                </select>
+                                <label class="scripts-mapping-check"><input type="checkbox" id="scriptDecompileHash"> Use getscripthash() cache</label>
+                                <p class="scripts-sub">Applies to dashboard and AI agent source requests. Bytecode mode uses your configured server providers.</p>
+                                <button class="settings-test-btn" id="scriptDecompileSave" type="button">Save method</button>
+                                <div class="scripts-mapping-actions">
+                                    <button class="tool-run-btn" id="scriptMappingStart" type="button" disabled>Start decompilation</button>
+                                    <button class="settings-test-btn" id="scriptMappingStop" type="button" disabled>Stop</button>
+                                </div>
+                                <p class="scripts-sub" id="scriptMappingDetail">Discovery only until requested.</p>
+                            </div>
+                            <div class="github-progress">
+                                <div class="github-progress-segment" id="syncProgressFill" style="width: 0%; background: var(--blue);"></div>
+                            </div>
+                            <div class="github-legend">
+                                <div class="github-legend-item">
+                                    <span class="github-legend-dot" style="background: var(--blue);"></span>
+                                    <span class="github-legend-label">Synced</span>
+                                    <span class="github-legend-value" id="scriptsSyncCount">0/0</span>
+                                    <span class="github-legend-perc" id="scriptsSyncPerc">0%</span>
+                                </div>
+                            </div>
+                            <div class="sidebar-section-footer">
+                                <span class="scripts-sync-badge" id="scriptsSyncStatus">Idle</span>
+                            </div>
+                        </div>
+
+                        <div class="sidebar-section" id="semanticIndexPanel">
+                            <h3 class="sidebar-section-title">Semantic Indexing</h3>
+                            <div class="github-progress">
+                                <div class="github-progress-segment" id="indexProgressFill" style="width: 0%; background: var(--green);"></div>
+                            </div>
+                            <div class="github-legend">
+                                <div class="github-legend-item">
+                                    <span class="github-legend-dot" style="background: var(--green);"></span>
+                                    <span class="github-legend-label">Indexed</span>
+                                    <span class="github-legend-value" id="scriptsChunkCount">0/0</span>
+                                    <span class="github-legend-perc" id="scriptsIndexPerc">0%</span>
+                                </div>
+                            </div>
+                            <div class="sidebar-section-footer">
+                                <button class="tool-run-btn" id="semanticIndexBtn" type="button">Index Game</button>
+                                <span class="scripts-index-status" id="semanticIndexStatus">Idle</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="view" id="viewExplorer" style="display:none">
+                <div class="scripts-header explorer-header">
+                    <div>
+                        <h2 class="scripts-title">Explorer</h2>
+                        <p class="scripts-sub">Browse and edit the connected client's live instance hierarchy.</p>
+                    </div>
+                    <div class="explorer-header-actions"><label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="explorerEnabled"><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Enable Explorer</span></label><button class="settings-test-btn" id="explorerRefresh" type="button" disabled>Refresh tree</button></div>
+                </div>
+                <p class="explorer-message" id="explorerDisabledMessage">Explorer is disabled. Enable it to browse the connected client.</p>
+                <div class="explorer-layout" id="explorerLayout" style="display:none">
+                    <section class="explorer-panel" aria-label="Instance hierarchy">
+                        <div class="explorer-panel-head">
+                            <h3>Instances</h3>
+                            <input id="explorerTreeFilter" type="search" aria-label="Search all live instances" placeholder="Search name, is:Part, tag:..." maxlength="160" autocomplete="off">
+                        </div>
+                        <div id="explorerTree" class="explorer-scroll"></div>
+                    </section>
+                    <section class="explorer-panel" aria-label="Instance properties">
+                        <div class="explorer-panel-head">
+                            <h3>Properties</h3>
+                            <input id="explorerPropFilter" type="search" aria-label="Filter properties, attributes and tags" placeholder="Filter values" autocomplete="off" maxlength="100" disabled>
+                        </div>
+                        <div id="explorerDetails" class="explorer-scroll" aria-live="polite"></div>
+                    </section>
+                </div>
+            </div>
+
+            <!-- ─── Nil Instances view (client mode) ─────────── -->
+            <div class="view" id="viewNilInstances" style="display:none">
+                <div class="scripts-header">
+                    <div>
+                        <h2 class="scripts-title">Nil Instances</h2>
+                        <p class="scripts-sub">Live manual list of unparented instances and their contained hierarchy</p>
+                    </div>
+                </div>
+
+                <div class="nil-warning">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 2.9L1.8 17a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 2.9a2 2 0 0 0-3.4 0z"/></svg>
+                    <div><strong>Manual only.</strong> Opening this section does not call executor introspection. A scan runs only after you press <b>Scan Nil Instances</b> and confirm the risk prompt. Results are only kept in the current dashboard view; nothing is exported or saved automatically.</div>
+                </div>
+
+                <div class="nil-summary-grid">
+                    <div class="nil-summary-card"><span class="nil-summary-label">Nil roots</span><strong class="nil-summary-value" id="nilRootCount">—</strong></div>
+                    <div class="nil-summary-card"><span class="nil-summary-label">Captured</span><strong class="nil-summary-value" id="nilCapturedCount">—</strong></div>
+                    <div class="nil-summary-card"><span class="nil-summary-label">Scripts</span><strong class="nil-summary-value" id="nilScriptCount">—</strong></div>
+                    <div class="nil-summary-card"><span class="nil-summary-label">Current scan</span><strong class="nil-summary-value nil-summary-value--small" id="nilLastScan">Never</strong></div>
+                </div>
+
+                <div class="scripts-browser nil-browser">
+                    <div class="scripts-toolbar">
+                        <div class="scripts-search-wrap">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                            <input type="text" class="scripts-search" id="nilInstancesSearch" placeholder="Search nil instances..." autocomplete="off">
+                        </div>
+                        <div class="scripts-toolbar-right">
+                            <span class="scripts-count" id="nilInstancesCount">Not scanned</span>
+                            <button class="tool-run-btn nil-scan-btn" id="nilInstancesScanBtn" type="button">Scan Nil Instances</button>
+                        </div>
+                    </div>
+                    <div class="nil-file-header">
+                        <div>Name</div><div>Class</div><div>Children</div><div>DebugId</div>
+                    </div>
+                    <div class="nil-instance-list" id="nilInstancesList">
+                        <div class="logs-empty">Nil instances have not been scanned.</div>
+                    </div>
+                </div>
+
+                <div class="nil-scan-meta">
+                    <div><span class="nil-meta-label">Status</span><span id="nilScanStatus">Not scanned</span></div>
+                    <div><span class="nil-meta-label">Discovery sources</span><span id="nilScanSources">—</span></div>
+                </div>
+            </div>
+
+            <!-- ─── Server view (home mode) ────────────────────── -->
+            <div class="view" id="viewServer" style="display:none">
+                <div class="server-header"><h2 class="server-title">Server</h2><p class="server-sub">MCP server connectivity and relay topology</p></div>
+                <div class="server-graph-card"><div class="server-graph" id="serverGraph"></div></div>
+                <div class="server-stats">
+                    <div class="server-stat-card"><div class="server-stat-label">Status</div><div class="server-stat-value server-stat-value--green" id="serverStatStatus">Connected</div></div>
+                    <div class="server-stat-card"><div class="server-stat-label">Clients</div><div class="server-stat-value" id="serverStatClients">0</div></div>
+                    <div class="server-stat-card"><div class="server-stat-label">Relay Peers</div><div class="server-stat-value" id="serverStatRelays">0</div></div>
+                </div>
+
+                <!-- Connected clients table -->
+                <div class="overview-clients-section">
+                    <div class="section-header">
+                        <span class="section-title">Connected Clients</span>
+                        <span class="section-count" id="overviewClientCount">0</span>
+                    </div>
+                    <div class="section-body" id="overviewClientsList"></div>
+                </div>
+            </div>
+
+            <!-- ─── Settings view (home mode) ───────────────────── -->
+            <div class="view" id="viewSettings" style="display:none">
+                <div class="settings-header"><h2 class="settings-title">Settings</h2><p class="settings-sub">Manage the Android MCP bridge, tunnel, updates, files, and diagnostics</p><button class="settings-test-btn" type="button" id="androidAppearanceJump" hidden>Appearance</button></div>
+                <div id="androidManagerSettings" style="display:none">
+                    <div class="settings-card">
+                        <div class="settings-card-body">
+                            <div class="settings-card-title">Android MCP Manager</div>
+                            <div class="settings-card-desc">Native Android bridge controls using the same dashboard interface. Persistent settings are stored outside app data.</div>
+                            <div class="settings-control-grid">
+                                <div class="settings-field"><label>App version</label><input id="androidManagerVersion" type="text" readonly></div>
+                                <div class="settings-field"><label>Settings path</label><input id="androidSettingsPath" type="text" readonly></div>
+                            </div>
+                            <div id="androidStorageStatus" class="settings-test-result"></div>
+                            <div id="androidUpdateCacheStatus" class="settings-card-desc" style="margin-top:12px;margin-bottom:0">Update cache: checking...</div>
+                        </div>
+                        <div class="settings-card-footer"><span class="settings-card-footer-hint">Android 11+ requires All files access for /storage/emulated/0/Android MCP.</span><div class="settings-card-actions"><button class="settings-test-btn" id="androidStorageButton">Storage access</button><button class="settings-test-btn" id="androidClearUpdateCacheButton">Clear update cache</button><button class="settings-save-btn" id="androidAppUpdateButton">Check app update</button></div></div>
+                    </div>
+
+                    <div class="settings-card">
+                        <div class="settings-card-body">
+                            <div class="settings-card-title">Bridge & embedded runtime</div>
+                            <div class="settings-card-desc">Start the phone-local MCP bridge, prepare the embedded runtime, and optionally host the MCP site on the phone's LAN IPv4 address.</div>
+                            <div class="settings-control-grid">
+                                <div class="settings-field"><label for="androidBridgePort">Bridge port</label><input id="androidBridgePort" type="number" min="1" max="65535" value="16384"></div>
+                                <div class="settings-field"><label>Runtime source</label><input id="androidRuntimeSource" type="text" readonly></div>
+                            </div>
+                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="androidLanMode"><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Host MCP site on this phone's LAN IP</span></label>
+                            <label class="settings-toggle-row risk-mode-toggle"><div class="toggle-switch"><input type="checkbox" id="androidRiskMode"><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span><strong>Agent risk mode</strong><small>Allow connected AI agents to use risky executor tools without asking each time.</small></span></label>
+                            <div id="androidBridgeStatus" class="settings-test-result"></div>
+                            <div id="androidLanAddress" class="settings-card-desc" style="margin-top:12px;margin-bottom:0"></div>
+                        </div>
+                        <div class="settings-card-footer"><div class="settings-card-actions android-manager-actions"><button class="settings-test-btn" id="androidRefreshStatusButton">Refresh status</button><button class="settings-test-btn" id="androidDashboardButton">Dashboard</button><button class="settings-test-btn" id="androidPrepareRuntimeButton">Prepare runtime</button><button class="settings-test-btn" id="androidRuntimeUpdateButton">Check MCP update</button><button class="settings-save-btn" id="androidStartBridgeButton">Start bridge</button><button class="settings-delete-btn" id="androidStopBridgeButton">Stop bridge</button></div></div>
+                    </div>
+
+                    <div class="settings-card">
+                        <div class="settings-card-body">
+                            <div class="settings-card-title">Snapshot support</div>
+                            <div class="settings-card-desc">Android 11+ uses the MCP accessibility service only for display screenshots requested by screenshot-window.</div>
+                            <div id="androidSnapshotStatus" class="settings-test-result"></div>
+                        </div>
+                        <div class="settings-card-footer"><span class="settings-card-footer-hint">The accessibility service does not retrieve window content.</span><div class="settings-card-actions"><button class="settings-save-btn" id="androidSnapshotButton">Snapshot settings</button></div></div>
+                    </div>
+
+                    <div class="settings-card">
+                        <div class="settings-card-body">
+                            <div class="settings-card-title">Background running</div>
+                            <div class="settings-card-desc">Keep the bridge and tunnel alive when the manager screen is closed.</div>
+                            <div id="androidBatteryStatus" class="settings-test-result"></div>
+                        </div>
+                        <div class="settings-card-footer"><div class="settings-card-actions"><button class="settings-test-btn" id="androidBatteryButton">Battery access</button><button class="settings-test-btn" id="androidAppSettingsButton">App settings</button><button class="settings-test-btn" id="androidCopyLoaderButton">Copy executor code</button><button class="settings-test-btn" id="androidCopyRelayButton">Copy PC MCP relay arguments</button></div></div>
+                    </div>
+
+                    <div class="settings-card">
+                        <div class="settings-card-body">
+                            <div class="settings-card-title">ChatGPT tunnel</div>
+                            <div class="settings-card-desc">Configure and run the bundled OpenAI tunnel-client. Start/Doctor always regenerate the tunnel profile from the current Tunnel ID before connecting.</div>
+                            <div class="settings-control-grid">
+                                <div class="settings-field"><label for="androidTunnelProfile">Profile</label><input id="androidTunnelProfile" type="text" value="roblox-executor"></div>
+                                <div class="settings-field"><label for="androidTunnelId">Tunnel ID</label><input id="androidTunnelId" type="text" placeholder="tunnel_..."></div>
+                            </div>
+                            <div class="settings-field"><label for="androidRuntimeKey">Runtime API key</label><input id="androidRuntimeKey" type="password" placeholder="Paste API key" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+                            <div class="settings-card-desc">Save, Doctor and Start store the entered key with Android Keystore. Leave blank to reuse the saved key.</div>
+                            <div class="settings-card-actions"><button class="settings-test-btn" id="androidSaveRuntimeKey">Save API key</button></div>
+                            <div id="androidTunnelStatus" class="settings-test-result"></div>
+                        </div>
+                        <div class="settings-card-footer"><div class="settings-card-actions"><button class="settings-test-btn" id="androidConfigureTunnelButton">Configure</button><button class="settings-test-btn" id="androidDoctorTunnelButton">Doctor</button><button class="settings-save-btn" id="androidStartTunnelButton">Start tunnel</button><button class="settings-delete-btn" id="androidStopTunnelButton">Stop</button><button class="settings-test-btn" id="androidRestartTunnelButton">Restart</button><button class="settings-test-btn" id="androidTunnelDiagnosticsButton">Open tunnel diagnostics</button></div></div>
+                    </div>
+
+                    <div class="settings-card">
+                        <div class="settings-card-body">
+                            <div class="settings-card-title">ChatGPT files</div>
+                            <div class="settings-card-desc">Files imported from ChatGPT are kept in the Android MCP cache. Download saves a copy through Android's document picker; Delete removes only the cached bridge copy.</div>
+                            <div id="androidChatGptFilesSummary" class="settings-card-desc" style="margin-bottom:0">No ChatGPT files are cached.</div>
+                            <div id="androidChatGptFilesList" class="android-file-list"></div>
+                        </div>
+                        <div class="settings-card-footer"><div class="settings-card-actions"><button class="settings-test-btn" id="androidRefreshChatGptFilesButton">Refresh files</button><button class="settings-delete-btn" id="androidClearChatGptFilesButton">Delete all</button></div></div>
+                    </div>
+
+                    <div class="settings-card">
+                        <div class="settings-card-body">
+                            <div class="settings-card-title">Android manager logs</div>
+                            <div class="settings-card-desc">Bridge service, embedded Node, and tunnel-client logs.</div>
+                            <pre id="androidManagerLogs" class="tool-output-body" style="max-height:280px;overflow:auto;white-space:pre-wrap">No logs yet.</pre>
+                        </div>
+                        <div class="settings-card-footer"><div class="settings-card-actions"><button class="settings-test-btn" id="androidRefreshLogsButton">Refresh logs</button><button class="settings-test-btn" id="androidImportCredentialButton">Import tunnel credential</button><button class="settings-test-btn" id="androidRemoveCredentialButton" hidden>Remove saved credential</button><button class="settings-test-btn" id="androidTunnelsButton">Tunnels</button><button class="settings-test-btn" id="androidChatGptPluginsButton">Open ChatGPT Plugins</button><button class="settings-test-btn" id="androidCopySetupStepsButton">Copy setup steps</button></div></div>
+                    </div>
+                </div>
+                <div class="settings-card dashboard-appearance-card" id="dashboardAppearanceCard">
+                    <div class="settings-card-body">
+                        <div class="settings-card-title" id="settingsAppearanceTitle">Dashboard appearance</div>
+                        <div class="settings-card-desc" id="settingsAppearanceDesc">Personalize the dashboard. Appearance changes save automatically.</div>
+                        <div class="settings-control-grid">
+                            <div class="settings-field"><label for="settingsTheme">Theme</label><select id="settingsTheme"><option value="midnight">Midnight</option><option value="graphite">Graphite</option><option value="dusk">Dusk</option><option value="oled">OLED Black</option></select></div>
+                            <div class="settings-field"><label for="settingsAccentColor">Accent color</label><div class="settings-color-row"><input type="color" id="settingsAccentColor" value="#3b82f6"><div class="settings-color-presets" id="settingsAccentPresets"><button type="button" data-accent="#3b82f6" style="--preset:#3b82f6" aria-label="Blue"></button><button type="button" data-accent="#8b5cf6" style="--preset:#8b5cf6" aria-label="Purple"></button><button type="button" data-accent="#ec4899" style="--preset:#ec4899" aria-label="Pink"></button><button type="button" data-accent="#22c55e" style="--preset:#22c55e" aria-label="Green"></button><button type="button" data-accent="#f59e0b" style="--preset:#f59e0b" aria-label="Amber"></button></div></div></div>
+                            <div class="settings-field"><label for="settingsDensity">Interface density</label><select id="settingsDensity"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></div>
+                            <div class="settings-field"><label for="settingsCorners">Corner style</label><select id="settingsCorners"><option value="rounded">Rounded</option><option value="soft">Soft</option><option value="square">Square</option></select></div>
+                            <div class="settings-field"><label for="settingsCodeFontSize">Code font size <span id="settingsCodeFontSizeValue">13px</span></label><input type="range" id="settingsCodeFontSize" min="11" max="18" step="1" value="13"></div>
+                            <div class="settings-field"><label for="settingsMotion">Motion</label><select id="settingsMotion"><option value="full">Full</option><option value="reduced">Reduced</option><option value="off">Off</option></select></div>
+                        </div>
+                        <div class="settings-toggle-grid">
+                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsGlow" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Accent lighting</span></label>
+                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsWrapToolOutput" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Wrap tool output</span></label>
+                        </div>
+                    </div>
+                    <div class="settings-card-footer"><button class="settings-delete-btn" id="resetDashboardPreferencesBtn">Reset appearance</button></div>
+                </div>
+                <div class="settings-card">
+                    <div class="settings-card-body">
+                        <div class="settings-card-title">MCP defaults</div>
+                        <div class="settings-card-desc">Set dashboard polling and response defaults used for future tool calls.</div>
+                        <div class="settings-control-grid">
+                            <div class="settings-field"><label for="settingsStatusRefresh">Connection refresh</label><select id="settingsStatusRefresh"><option value="1000">1 second</option><option value="2000">2 seconds</option><option value="5000">5 seconds</option><option value="10000">10 seconds</option></select></div>
+                            <div class="settings-field"><label for="settingsScriptsRefresh">Script refresh</label><select id="settingsScriptsRefresh"><option value="2000">2 seconds</option><option value="5000">5 seconds</option><option value="10000">10 seconds</option><option value="30000">30 seconds</option></select></div>
+                            <div class="settings-field"><label for="settingsDefaultClientView">Open clients on</label><select id="settingsDefaultClientView"><option value="overview">Overview</option><option value="explorer" disabled hidden>Explorer</option><option value="scripts">Scripts</option><option value="nil-instances">Nil Instances</option><option value="tools">Tools</option></select></div>
+                            <div class="settings-field"><label for="settingsMaxOutputChars">Default response limit</label><input type="number" id="settingsMaxOutputChars" min="1000" max="32000" step="1000" value="6000"></div>
+                            <div class="settings-field"><label for="settingsExplorerPageSize">Explorer children per page</label><select id="settingsExplorerPageSize" disabled><option value="15">15</option><option value="30">30</option><option value="50">50</option></select></div>
+                        </div>
+                        <div class="settings-toggle-grid">
+                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsRememberClient" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Remember and reopen the last connected client</span></label>
+                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsPauseBackground" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Pause live refresh in background tabs</span></label>
+                            <label class="settings-toggle-row"><div class="toggle-switch"><input type="checkbox" id="settingsExplorerEnabled"><span class="toggle-track"><span class="toggle-thumb"></span></span></div><span>Enable Explorer</span></label>
+                        </div>
+                    </div>
+                    <div class="settings-card-footer"><span class="settings-card-footer-hint" id="dashboardPreferencesStorageHint">Saved in this browser only.</span><button class="settings-save-btn" id="saveMcpPreferencesBtn">Save MCP defaults</button></div>
+                </div>
+                <div class="settings-card">
+                    <div class="settings-card-body">
+                        <div class="settings-card-title">Agent risk mode</div>
+                        <div class="settings-card-desc" id="dashboardRiskModeStatus" aria-live="polite">Checking bridge settings…</div>
+                        <p class="settings-card-footer-hint">Change this setting in the Windows or Android manager. Dashboard actions ask for confirmation separately.</p>
+                    </div>
+                </div>
+                <div class="settings-card">
+                    <div class="settings-card-body">
+                        <div class="settings-card-heading-row">
+                            <div>
+                                <div class="settings-card-title">Semantic Search</div>
+                                <div class="settings-card-desc">Enable natural language script search and embedding indexing.</div>
+                            </div>
+                            <label class="settings-toggle-row settings-toggle-row--compact">
+                                <span>Enabled</span>
+                                <div class="toggle-switch">
+                                    <input type="checkbox" id="settingsSemanticEnabled" checked>
+                                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                                </div>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="settings-card-footer"><span class="settings-card-footer-hint">When disabled, semantic indexing and provider controls are hidden.</span><button class="settings-save-btn" id="saveSemanticEnabledBtn">Save</button></div>
+                </div>
+                <div class="settings-card" data-semantic-settings-panel>
+                    <div class="settings-card-body">
+                        <div class="settings-card-title">Embedding Provider</div>
+                        <div class="settings-card-desc">Choose between OpenAI or Ollama for generating script embeddings.</div>
+                        <div class="settings-provider-toggle" id="providerToggle">
+                            <button class="settings-provider-btn settings-provider-btn--active" data-provider="openai">OpenAI</button>
+                            <button class="settings-provider-btn" data-provider="ollama">Ollama</button>
+                        </div>
+                    </div>
+                    <div class="settings-card-footer"><span class="settings-card-footer-hint">Changing provider clears all cached indexes.</span><button class="settings-save-btn" id="saveProviderBtn">Save</button></div>
+                </div>
+                <div class="settings-card" id="settingsOpenai" data-semantic-settings-panel>
+                    <div class="settings-card-body">
+                        <div class="settings-card-title">OpenAI Configuration</div>
+                        <div class="settings-card-desc">API key, compatible API base URL, and model for embeddings.</div>
+                        <div class="settings-field"><label>API Key</label><input type="password" id="settingsOpenaiKey" placeholder="sk-..."></div>
+                        <div class="settings-field"><label>Base URL</label><input type="text" id="settingsOpenaiUrl" placeholder="https://api.openai.com/v1"></div>
+                        <div class="settings-field"><label>Model</label><input type="text" id="settingsOpenaiModel" placeholder="text-embedding-3-small"></div>
+                    </div>
+                    <div class="settings-card-footer"><span class="settings-card-footer-hint">Stored locally in your home directory at .roblox-mcp/semantic-search.json</span><button class="settings-save-btn" id="saveOpenaiBtn">Save</button></div>
+                </div>
+                <div class="settings-card" id="settingsOllama" style="display:none" data-semantic-settings-panel>
+                    <div class="settings-card-body">
+                        <div class="settings-card-title">Ollama Configuration</div>
+                        <div class="settings-card-desc">Base URL and model for local Ollama embeddings.</div>
+                        <div class="settings-field"><label>Base URL</label><input type="text" id="settingsOllamaUrl" placeholder="http://localhost:11434"></div>
+                        <div class="settings-field"><label>Model</label><input type="text" id="settingsOllamaModel" placeholder="embeddinggemma"></div>
+                    </div>
+                    <div class="settings-card-footer"><span class="settings-card-footer-hint">Ensure Ollama is running locally.</span><button class="settings-save-btn" id="saveOllamaBtn">Save</button></div>
+                </div>
+                <div class="settings-card" data-semantic-settings-panel>
+                    <div class="settings-card-body">
+                        <div class="settings-card-title">Embedding Cache</div>
+                        <div class="settings-card-desc">Reuse script embeddings after server restarts or Roblox reconnects.</div>
+                        <label class="settings-toggle-row">
+                            <div class="toggle-switch">
+                                <input type="checkbox" id="settingsSaveEmbeddings">
+                                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                            </div>
+                            <span>Persist embeddings to disk</span>
+                        </label>
+                    </div>
+                    <div class="settings-card-footer">
+                        <span class="settings-card-footer-hint">Stored locally in your home directory at .roblox-mcp/semantic-embeddings.json</span>
+                        <div class="settings-card-actions">
+                            <button class="settings-delete-btn" id="deleteEmbeddingCacheBtn">Delete Cache</button>
+                            <button class="settings-save-btn" id="saveEmbeddingCacheBtn">Save</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="settings-card">
+                    <div class="settings-card-body">
+                        <div class="settings-card-heading-row">
+                            <div>
+                                <div class="settings-card-title">Decompiler fallbacks</div>
+                                <div class="settings-card-desc">Try providers in order. Drag to choose fallbacks; network and local providers only run when earlier entries fail.</div>
+                            </div>
+                            <div class="settings-card-heading-actions">
+                                <div class="settings-decompiler-add-wrap">
+                                    <button class="settings-add-provider-btn" id="settingsAddDecompilerBtn" type="button">+ Add provider</button>
+                                    <div class="settings-add-provider-menu" id="settingsAddDecompilerMenu"></div>
+                                </div>
+                                <button class="decompiler-card-settings-btn" id="settingsDecompilerRuntimeBtn" type="button" title="Decompiler behavior" aria-label="Decompiler behavior">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.65 1.65 0 0 0 15 19.4a1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06A2 2 0 1 1 7.1 4.3l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06A2 2 0 1 1 19.7 7.1l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="settings-decompiler-board" id="settingsDecompilerList"></div>
+                    </div>
+                    <div class="settings-card-footer"><span class="settings-card-footer-hint">Stored locally in your home directory at .roblox-mcp/decompiler-settings.json</span><button class="settings-save-btn" id="saveDecompilerBtn">Save</button></div>
+                </div>
+                <div class="settings-card" data-semantic-settings-panel>
+                    <div class="settings-card-body">
+                        <div class="settings-card-title">Test Connection</div>
+                        <div class="settings-card-desc">Verify that the current embedding provider is reachable and configured correctly.</div>
+                        <button class="settings-test-btn" id="settingsTestBtn">Test Embedding Provider</button>
+                        <div id="settingsTestResult"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ─── Tools view ────────────────────────────────── -->
+            <div class="view view--tools" id="viewTools" style="display:none">
+                <div class="tools-layout">
+                    <!-- Tools Main Content -->
+                    <div class="tools-main">
+                        <div class="tool-exec-header">
+                            <div class="tool-exec-info">
+                                <div class="tool-exec-title-row">
+                                    <h3 id="toolExecName">Script Grep</h3>
+                                    <span class="tool-risk-badge" id="toolRiskBadge" hidden>Risk confirmation required</span>
+                                </div>
+                                <p id="toolExecDesc" class="tool-exec-desc">Search across all decompiled scripts using regex or literal patterns</p>
+                            </div>
+                            <button class="tool-run-btn" id="toolRunBtn">
+                                <span>Send</span>
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                            </button>
+                        </div>
+
+                        <div class="tool-exec-body">
+                            <div class="tool-params-panel">
+                                <table class="tool-params-table">
+                                    <thead>
+                                        <tr>
+                                            <th width="30%">KEY</th>
+                                            <th>VALUE</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="toolParamsBody">
+                                        <!-- Dynamic fields injected by JS -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div class="tool-response-panel" id="toolResponse">
+                            <div class="tool-response-header">
+                                <div class="tool-response-title">Body</div>
+                                <div class="tool-response-header-right">
+                                    <div class="tool-response-actions">
+                                        <button class="tool-response-action" id="toolCopyResponseBtn" type="button" title="Copy response">Copy</button>
+                                        <button class="tool-response-action" id="toolClearResponseBtn" type="button" title="Clear response">Clear</button>
+                                    </div>
+                                    <div class="tool-response-meta">
+                                        <span class="tool-res-badge" id="toolResponseStatus"></span>
+                                        <span class="tool-res-dot">•</span>
+                                        <span class="tool-res-time" id="toolResponseTime"></span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="tool-response-body-wrap">
+                                <pre class="tool-response-body" id="toolOutputBody">Click Send to execute the tool</pre>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Tools Sidebar -->
+                    <div class="tools-sidebar">
+                        <div class="tools-sidebar-header">
+                            <span>Tools</span>
+                            <span class="tools-count" id="toolsCount"></span>
+                        </div>
+                        <div class="tools-search-wrap">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                            <input class="tools-search" id="toolsSearch" type="text" placeholder="Filter tools..." autocomplete="off">
+                        </div>
+                        <div class="tools-list" id="toolsList"></div>
+                    </div>
+                </div>
+            </div>
+            </div>
+        </main>
+    </div>
+    <!-- Toast notifications -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <!-- Confirmation Modal -->
+    <div class="modal-overlay" id="confirmModal">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <div class="modal-title" id="confirmTitle">Are you absolutely sure?</div>
+                <div class="modal-desc" id="confirmDesc">This action cannot be undone. This will permanently delete the data from the server.</div>
+            </div>
+            <div class="modal-footer">
+                <button class="modal-btn modal-btn--cancel" id="confirmCancelBtn">Cancel</button>
+                <button class="modal-btn modal-btn--primary" id="confirmOkBtn">Continue</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add Client Modal -->
+    <div class="modal-overlay" id="addClientModal">
+        <div class="modal-dialog add-client-modal">
+            <div class="modal-header add-client-modal-header">
+                <div>
+                    <div class="modal-title" id="addClientModalTitle">Connect</div>
+                    <div class="modal-desc" id="addClientModalDesc">Roblox or another MCP instance.</div>
+                </div>
+                <button class="modal-icon-btn" id="addClientCloseBtn" type="button" title="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            <div class="add-client-body" id="addClientBody"></div>
+        </div>
+    </div>
+
+    <!-- Decompiler Provider Settings Modal -->
+    <div class="modal-overlay" id="decompilerProviderModal">
+        <div class="modal-dialog decompiler-provider-modal">
+            <div class="modal-header decompiler-provider-modal-header">
+                <div>
+                    <div class="modal-title" id="decompilerProviderModalTitle">Provider settings</div>
+                    <div class="modal-desc" id="decompilerProviderModalDesc">Configure decompiler options.</div>
+                </div>
+                <button class="modal-icon-btn" id="decompilerProviderCloseBtn" type="button" title="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            <div class="decompiler-provider-body" id="decompilerProviderBody"></div>
+        </div>
+    </div>
+
+    <!-- Decompiler Runtime Settings Modal -->
+    <div class="modal-overlay" id="decompilerRuntimeModal">
+        <div class="modal-dialog decompiler-runtime-modal">
+            <div class="modal-header decompiler-provider-modal-header">
+                <div>
+                    <div class="modal-title">Decompiler behavior</div>
+                    <div class="modal-desc">Fallback, cooldown, and slow-provider behavior.</div>
+                </div>
+                <button class="modal-icon-btn" id="decompilerRuntimeCloseBtn" type="button" title="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            <div class="decompiler-runtime-body" id="decompilerRuntimeBody">
+                <label class="decompiler-runtime-slider" for="decompilerForcedProvider">
+                    <div class="decompiler-runtime-slider-head">
+                        <span>Force decompiler</span>
+                        <span>Use only this provider for every script</span>
+                    </div>
+                    <select id="decompilerForcedProvider" class="settings-input">
+                        <option value="">Default fallback order</option>
+                    </select>
+                </label>
+                <div class="decompiler-runtime-toggle-grid">
+                    <label class="settings-toggle-row decompiler-runtime-toggle-row">
+                        <span>Adaptive fallback</span>
+                        <div class="toggle-switch">
+                            <input type="checkbox" id="decompilerAdaptiveFallback">
+                            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                        </div>
+                    </label>
+                    <label class="settings-toggle-row decompiler-runtime-toggle-row">
+                        <span>Load balance slow providers</span>
+                        <div class="toggle-switch">
+                            <input type="checkbox" id="decompilerLoadBalanceSlowProviders">
+                            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                        </div>
+                    </label>
+                </div>
+                <button class="decompiler-runtime-advanced-toggle" id="decompilerRuntimeAdvancedToggle" type="button" aria-expanded="false">
+                    <span>Advanced</span>
+                    <span id="decompilerRuntimeAdvancedChevron">v</span>
+                </button>
+                <div class="decompiler-runtime-slider-list" id="decompilerRuntimeAdvancedFields" hidden>
+                    <div class="decompiler-runtime-slider">
+                        <div class="decompiler-runtime-slider-head">
+                            <label for="decompilerOverallTimeout">Overall timeout</label>
+                            <span id="decompilerOverallTimeoutValue">12s</span>
+                        </div>
+                        <input type="range" id="decompilerOverallTimeout" min="3" max="60" step="1" data-runtime-output="decompilerOverallTimeoutValue" data-runtime-format="seconds">
+                    </div>
+                    <div class="decompiler-runtime-slider">
+                        <div class="decompiler-runtime-slider-head">
+                            <label for="decompilerSlowAfter">Mark slow after</label>
+                            <span id="decompilerSlowAfterValue">6s</span>
+                        </div>
+                        <input type="range" id="decompilerSlowAfter" min="0.5" max="60" step="0.5" data-runtime-output="decompilerSlowAfterValue" data-runtime-format="seconds">
+                    </div>
+                    <div class="decompiler-runtime-slider">
+                        <div class="decompiler-runtime-slider-head">
+                            <label for="decompilerCooldown">Cooldown duration</label>
+                            <span id="decompilerCooldownValue">60s</span>
+                        </div>
+                        <input type="range" id="decompilerCooldown" min="5" max="600" step="5" data-runtime-output="decompilerCooldownValue" data-runtime-format="seconds">
+                    </div>
+                    <div class="decompiler-runtime-slider">
+                        <div class="decompiler-runtime-slider-head">
+                            <label for="decompilerSlowLimit">Slow hits before cooldown</label>
+                            <span id="decompilerSlowLimitValue">3</span>
+                        </div>
+                        <input type="range" id="decompilerSlowLimit" min="1" max="20" step="1" data-runtime-output="decompilerSlowLimitValue" data-runtime-format="count">
+                    </div>
+                    <div class="decompiler-runtime-slider">
+                        <div class="decompiler-runtime-slider-head">
+                            <label for="decompilerTimeoutLimit">Timeouts before cooldown</label>
+                            <span id="decompilerTimeoutLimitValue">2</span>
+                        </div>
+                        <input type="range" id="decompilerTimeoutLimit" min="1" max="20" step="1" data-runtime-output="decompilerTimeoutLimitValue" data-runtime-format="count">
+                    </div>
+                </div>
+                <div class="decompiler-modal-footer">
+                    <button class="modal-btn modal-btn--cancel" type="button" id="decompilerRuntimeCancelBtn">Cancel</button>
+                    <button class="modal-btn modal-btn--primary" type="button" id="decompilerRuntimeSaveBtn">Save</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="dashboard.js"></script>
+</body>
+</html>
