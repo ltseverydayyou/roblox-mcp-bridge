@@ -125,7 +125,7 @@ $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant
 Write-Host "Android manager APK built:" -ForegroundColor Green
 Write-Host "  $apk"
 Write-Host "SHA-256: $hash"
-Write-Host "Upload this file as an asset on the repository's GitLab Release; do not commit the APK to the repository." -ForegroundColor Cyan
+Write-Host "Upload this file as an asset on the repository's GitHub Release; do not commit the APK to the repository." -ForegroundColor Cyan
 if ($certSha256 -eq $expectedCertSha256) {
     Write-Host "The APK signing certificate was verified against the established Android release identity." -ForegroundColor Green
 } else {

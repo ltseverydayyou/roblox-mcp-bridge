@@ -56,20 +56,18 @@ namespace RobloxMcpWebManager
         {
             if (release.ContainsKey("draft") && Convert.ToBoolean(release["draft"])) return null;
             if (release.ContainsKey("prerelease") && Convert.ToBoolean(release["prerelease"])) return null;
-            if (release.ContainsKey("upcoming_release") && Convert.ToBoolean(release["upcoming_release"])) return null;
             if (!release.ContainsKey("tag_name")) return null;
             string tag = Convert.ToString(release["tag_name"]);
             string version;
             try { version = NormalizeVersion(tag); } catch { return null; }
             if (version.IndexOf('-') >= 0) return null;
             string expected = "RobloxMcpManager-v" + version + ".exe";
-            var container = release.ContainsKey("assets") ? release["assets"] as Dictionary<string, object> : null;
-            System.Collections.IEnumerable assets = container != null && container.ContainsKey("links") ? container["links"] as System.Collections.IEnumerable : null;
+            var assets = release.ContainsKey("assets") ? release["assets"] as System.Collections.IEnumerable : null;
             if (assets == null) return null;
             foreach (object raw in assets)
             {
                 var asset = raw as Dictionary<string, object>;
-                if (asset != null && asset.ContainsKey("name") && String.Equals(Convert.ToString(asset["name"]), expected, StringComparison.Ordinal)) return asset;
+                if (asset != null && asset.ContainsKey("state") && Convert.ToString(asset["state"]) == "uploaded" && asset.ContainsKey("name") && String.Equals(Convert.ToString(asset["name"]), expected, StringComparison.Ordinal)) return asset;
             }
             return null;
         }
@@ -77,8 +75,8 @@ namespace RobloxMcpWebManager
         public static string ValidateAssetUrl(string value, string version)
         {
             var uri = new Uri(value, UriKind.Absolute);
-            string expected = "/ltseverydayyou/roblox-mcp-bridge/-/releases/v" + version + "/downloads/RobloxMcpManager-v" + version + ".exe";
-            if (uri.Scheme != "https" || !String.Equals(uri.Host, "gitlab.com", StringComparison.OrdinalIgnoreCase) || uri.Port != 443 || !String.IsNullOrEmpty(uri.UserInfo) || Uri.UnescapeDataString(uri.AbsolutePath) != expected || !String.IsNullOrEmpty(uri.Query) || !String.IsNullOrEmpty(uri.Fragment)) throw new InvalidOperationException("The manager release asset URL does not match this release.");
+            string expected = "/ltseverydayyou/roblox-mcp-bridge/releases/download/v" + version + "/RobloxMcpManager-v" + version + ".exe";
+            if (uri.Scheme != "https" || !String.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) || uri.Port != 443 || !String.IsNullOrEmpty(uri.UserInfo) || Uri.UnescapeDataString(uri.AbsolutePath) != expected || !String.IsNullOrEmpty(uri.Query) || !String.IsNullOrEmpty(uri.Fragment)) throw new InvalidOperationException("The manager release asset URL does not match this release.");
             return uri.AbsoluteUri;
         }
     }

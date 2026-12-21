@@ -87,5 +87,5 @@ Write-Host "Size: $size bytes"
 Write-Host "SHA-256: $hash"
 Write-Host "Checksum: $checksumPath"
 Write-Host ""
-Write-Host "Upload this exact EXE as the v$version GitLab release asset." -ForegroundColor Cyan
+Write-Host "Upload this exact EXE as the v$version GitHub release asset." -ForegroundColor Cyan
 Write-Host "Replacing the same-version release asset is supported: installed managers compare their own SHA-256 with the published SHA-256 checksum."

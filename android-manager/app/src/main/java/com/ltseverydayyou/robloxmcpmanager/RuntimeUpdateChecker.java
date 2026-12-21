@@ -29,7 +29,7 @@ import java.util.zip.ZipInputStream;
 
 final class RuntimeUpdateChecker {
     private static final String RELEASE_API =
-        GitLabReleases.API + "/runtime-latest";
+        GitHubReleases.API + "/tags/runtime-latest";
     private static final Pattern ASSET_NAME = Pattern.compile(
         "(?i)^RobloxMcpRuntime-v([0-9]+(?:\\.[0-9]+){1,3})-([0-9a-f]{7,40})\\.zip$"
     );
@@ -88,35 +88,40 @@ final class RuntimeUpdateChecker {
                 connection.setRequestProperty("User-Agent", "roblox-mcp-manager-android");
                 int responseCode = connection.getResponseCode();
                 if (responseCode != 200) {
-                    throw new IllegalStateException("GitLab returned HTTP " + responseCode + " for the MCP runtime channel.");
+                    throw new IllegalStateException("GitHub returned HTTP " + responseCode + " for the MCP runtime channel.");
                 }
 
                 JSONObject release = new JSONObject(readUtf8(connection.getInputStream(), 4L * 1024L * 1024L));
-                JSONArray assets = GitLabReleases.assets(release);
-                if (assets == null) throw new IllegalStateException("The MCP runtime release has no assets.");
-                for (int i = 0; i < assets.length(); i++) {
-                    JSONObject asset = assets.getJSONObject(i);
-                    Matcher match = ASSET_NAME.matcher(asset.optString("name", ""));
-                    if (!match.matches()) continue;
-                    String downloadUrl = GitLabReleases.assetUrl(release, asset);
-                    JSONObject metadata = GitLabReleases.metadata(downloadUrl);
-                    Result result = new Result(
-                        match.group(1),
-                        match.group(2),
-                        downloadUrl,
-                        metadata.getString("digest"),
-                        metadata.getLong("size")
-                    );
-                    callback.complete(result, null);
-                    return;
-                }
-                throw new IllegalStateException("The MCP runtime release does not contain a compatible source bundle yet.");
+                callback.complete(selectRelease(release), null);
             } catch (Exception error) {
                 callback.complete(null, error);
             } finally {
                 if (connection != null) connection.disconnect();
             }
         }, "runtime-update-check").start();
+    }
+
+    static Result selectRelease(JSONObject release) throws Exception {
+        JSONArray assets = GitHubReleases.assets(release);
+        if (!"runtime-latest".equals(release.optString("tag_name")) || assets == null)
+            throw new IllegalStateException("Missing MCP runtime channel.");
+        JSONObject best = null;
+        String version = "", revision = "";
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.getJSONObject(i);
+            Matcher match = ASSET_NAME.matcher(asset.optString("name", ""));
+            if (!match.matches() || !"uploaded".equals(asset.optString("state"))) continue;
+            if (best != null) {
+                int cmp = ManagerUpdateChecker.compareVersions(match.group(1), version);
+                if (cmp < 0 || cmp == 0 && asset.optString("updated_at").compareTo(best.optString("updated_at")) <= 0) continue;
+            }
+            best = asset;
+            version = match.group(1);
+            revision = match.group(2);
+        }
+        if (best == null) throw new IllegalStateException("No compatible runtime bundle is available.");
+        return new Result(version, revision, GitHubReleases.assetUrl(release, best),
+            GitHubReleases.digest(best, MAX_ARCHIVE_BYTES), best.getLong("size"));
     }
 
     static String currentUpdateId(Context context) {
@@ -178,7 +183,7 @@ final class RuntimeUpdateChecker {
                     throw new SecurityException("The MCP runtime release has no usable SHA-256 digest.");
                 }
                 URL url = new URL(result.downloadUrl);
-                GitLabReleases.validateDownloadUrl(result.downloadUrl);
+                GitHubReleases.validateDownloadUrl(result.downloadUrl);
                 if (result.size <= 0 || result.size > MAX_ARCHIVE_BYTES) {
                     throw new SecurityException("The published MCP runtime bundle has an invalid size.");
                 }
@@ -231,7 +236,7 @@ final class RuntimeUpdateChecker {
             connection.setRequestProperty("Accept", "application/zip, application/octet-stream");
             connection.setRequestProperty("User-Agent", "roblox-mcp-manager-android");
             if (connection.getResponseCode() != 200) {
-                throw new IllegalStateException("GitLab runtime download returned HTTP " + connection.getResponseCode());
+                throw new IllegalStateException("GitHub runtime download returned HTTP " + connection.getResponseCode());
             }
             long declaredLength = connection.getContentLengthLong();
             if (declaredLength > MAX_ARCHIVE_BYTES || (declaredLength > 0 && declaredLength != expectedSize)) {

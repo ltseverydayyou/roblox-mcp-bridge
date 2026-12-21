@@ -145,14 +145,14 @@ final class ManagerUpdateChecker {
             HttpURLConnection connection = null;
             try {
                 connection = (HttpURLConnection) new URL(
-                    GitLabReleases.API + "?per_page=20"
+                    GitHubReleases.API + "?per_page=20"
                 ).openConnection();
                 connection.setConnectTimeout(10_000);
                 connection.setReadTimeout(10_000);
                 connection.setRequestProperty("Accept", "application/json");
                 connection.setRequestProperty("User-Agent", "roblox-mcp-manager-android");
                 if (connection.getResponseCode() != 200) {
-                    throw new IllegalStateException("GitLab returned HTTP " + connection.getResponseCode());
+                    throw new IllegalStateException("GitHub returned HTTP " + connection.getResponseCode());
                 }
                 StringBuilder json = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(
@@ -161,45 +161,42 @@ final class ManagerUpdateChecker {
                     while ((line = reader.readLine()) != null) json.append(line);
                 }
                 JSONArray releases = new JSONArray(json.toString());
-                Result bestStable = null;
-                Result bestDebug = null;
-                for (int releaseIndex = 0; releaseIndex < releases.length(); releaseIndex++) {
-                    JSONObject release = releases.getJSONObject(releaseIndex);
-                    if (release.optBoolean("draft", false) || release.optBoolean("prerelease", false)) continue;
-                    if (release.optBoolean("upcoming_release", false)) continue;
-                    JSONArray assets = GitLabReleases.assets(release);
-                    if (assets == null) continue;
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject asset = assets.getJSONObject(i);
-                        Matcher match = APK_NAME.matcher(asset.optString("name", ""));
-                        if (!match.matches()) continue;
-                        Result candidate = new Result(
-                            match.group(1),
-                            GitLabReleases.assetUrl(release, asset),
-                            ""
-                        );
-                        if (match.group(2) == null) {
-                            if (bestStable == null || compareVersions(candidate.version, bestStable.version) > 0) {
-                                bestStable = candidate;
-                            }
-                        } else if (bestDebug == null || compareVersions(candidate.version, bestDebug.version) > 0) {
-                            bestDebug = candidate;
-                        }
-                    }
-                }
-                Result selected = bestStable != null ? bestStable : bestDebug;
-                if (selected != null) {
-                    JSONObject metadata = GitLabReleases.metadata(selected.downloadUrl);
-                    callback.complete(new Result(selected.version, selected.downloadUrl, metadata.getString("digest")), null);
-                    return;
-                }
-                throw new IllegalStateException("No published release contains an Android manager APK yet.");
+                callback.complete(selectRelease(releases), null);
             } catch (Exception error) {
                 callback.complete(null, error);
             } finally {
                 if (connection != null) connection.disconnect();
             }
         }, "manager-update-check").start();
+    }
+
+    static Result selectRelease(JSONArray releases) throws Exception {
+        Result bestStable = null;
+        Result bestDebug = null;
+        for (int releaseIndex = 0; releaseIndex < releases.length(); releaseIndex++) {
+            JSONObject release = releases.getJSONObject(releaseIndex);
+            if (release.optBoolean("draft", false) || release.optBoolean("prerelease", false)) continue;
+            JSONArray assets = GitHubReleases.assets(release);
+            if (assets == null) continue;
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject asset = assets.getJSONObject(i);
+                Matcher match = APK_NAME.matcher(asset.optString("name", ""));
+                if (!match.matches() || !"uploaded".equals(asset.optString("state"))) continue;
+                boolean debug = match.group(2) != null;
+                Result current = debug ? bestDebug : bestStable;
+                if (current != null && compareVersions(match.group(1), current.version) <= 0) continue;
+                Result candidate = new Result(
+                    match.group(1),
+                    GitHubReleases.assetUrl(release, asset),
+                    GitHubReleases.digest(asset, MAX_APK_BYTES)
+                );
+                if (debug) bestDebug = candidate;
+                else bestStable = candidate;
+            }
+        }
+        Result selected = bestStable != null ? bestStable : bestDebug;
+        if (selected == null) throw new IllegalStateException("No published release contains an Android manager APK yet.");
+        return selected;
     }
 
     static void download(Context context, Result result, DownloadCallback callback) {
@@ -210,9 +207,9 @@ final class ManagerUpdateChecker {
             File activated = null;
             try {
                 Matcher digestMatch = SHA256_DIGEST.matcher(result.digest);
-                if (!digestMatch.matches()) throw new SecurityException("The GitLab release has no usable SHA-256 digest.");
+                if (!digestMatch.matches()) throw new SecurityException("The GitHub release has no usable SHA-256 digest.");
                 URL url = new URL(result.downloadUrl);
-                GitLabReleases.validateDownloadUrl(result.downloadUrl);
+                GitHubReleases.validateDownloadUrl(result.downloadUrl);
                 File directory = UpdateFileProvider.updateDirectory(appContext);
                 if (!directory.isDirectory() && !directory.mkdirs()) {
                     throw new IllegalStateException("Could not create the private update cache.");
@@ -227,7 +224,7 @@ final class ManagerUpdateChecker {
                 connection.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream");
                 connection.setRequestProperty("User-Agent", "roblox-mcp-manager-android");
                 int responseCode = connection.getResponseCode();
-                if (responseCode != 200) throw new IllegalStateException("GitLab download returned HTTP " + responseCode);
+                if (responseCode != 200) throw new IllegalStateException("GitHub download returned HTTP " + responseCode);
                 long declaredLength = connection.getContentLengthLong();
                 if (declaredLength > MAX_APK_BYTES) throw new SecurityException("Update APK exceeds the 200 MB limit.");
 
@@ -433,7 +430,7 @@ final class ManagerUpdateChecker {
             throw new SecurityException("Downloaded APK is not Roblox MCP Manager.");
         }
         if (!expectedVersion.equals(archive.versionName)) {
-            throw new SecurityException("Downloaded APK version does not match GitLab release metadata.");
+            throw new SecurityException("Downloaded APK version does not match GitHub release metadata.");
         }
         long archiveCode = Build.VERSION.SDK_INT >= 28 ? archive.getLongVersionCode() : archive.versionCode;
         long installedCode = Build.VERSION.SDK_INT >= 28 ? installed.getLongVersionCode() : installed.versionCode;
@@ -499,7 +496,7 @@ final class ManagerUpdateChecker {
         return value.toString();
     }
 
-    private static int compareVersions(String left, String right) {
+    static int compareVersions(String left, String right) {
         String[] a = left.split("[-+]", 2)[0].split("\\.");
         String[] b = right.split("[-+]", 2)[0].split("\\.");
         for (int index = 0; index < Math.max(a.length, b.length); index++) {

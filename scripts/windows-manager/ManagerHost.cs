@@ -599,42 +599,30 @@ namespace RobloxMcpWebManager
 
         private ManagerRelease FetchManagerRelease()
         {
-            try
-            {
-                using (var client = ReleaseClient())
-                {
-                    string url = "https://gitlab.com/api/v4/projects/87649006/releases?per_page=30&manager_check=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    var releases = new JavaScriptSerializer().Deserialize<Dictionary<string, object>[]>(client.DownloadString(url));
-                    ManagerRelease best = null;
-                    foreach (var release in releases)
-                    {
-                        var asset = ManagerUpdate.SelectAsset(release);
-                        if (asset == null) continue;
-                        string version = ManagerUpdate.NormalizeVersion(Convert.ToString(release["tag_name"]));
-                        if (best != null && ManagerUpdate.CompareVersions(version, best.Version) <= 0) continue;
-                        string assetUrl = ManagerUpdate.ValidateAssetUrl(Convert.ToString(asset["direct_asset_url"]), version);
-                        string digest = asset.ContainsKey("digest") ? Convert.ToString(asset["digest"]) : "";
-                        string hash = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest.Substring(7).Trim().ToLowerInvariant() : "";
-                        if (!IsSha256(hash)) hash = DownloadManagerSha256(assetUrl + ".sha256");
-                        long size = asset.ContainsKey("size") ? Convert.ToInt64(asset["size"]) : 0;
-                        best = new ManagerRelease(version, assetUrl, hash, size);
-                    }
-                    return best;
-                }
-            }
-            catch { return CheckManagerUpdateFromPublicRelease(); }
-        }
-
-        private ManagerRelease CheckManagerUpdateFromPublicRelease()
-        {
             using (var client = ReleaseClient())
             {
-                var release = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(client.DownloadString("https://gitlab.com/api/v4/projects/87649006/releases/permalink/latest"));
-                var asset = ManagerUpdate.SelectAsset(release);
-                if (asset == null) throw new InvalidOperationException("No release with a verified Windows manager asset was found.");
-                string version = ManagerUpdate.NormalizeVersion(Convert.ToString(release["tag_name"]));
-                string url = ManagerUpdate.ValidateAssetUrl(Convert.ToString(asset["direct_asset_url"]), version);
-                return new ManagerRelease(version, url, DownloadManagerSha256(url + ".sha256"), 0);
+                const string url = "https://api.github.com/repos/ltseverydayyou/roblox-mcp-bridge/releases?per_page=30";
+                var releases = new JavaScriptSerializer().Deserialize<Dictionary<string, object>[]>(client.DownloadString(url));
+                Dictionary<string, object> selected = null;
+                string version = null;
+                foreach (var release in releases)
+                {
+                    var asset = ManagerUpdate.SelectAsset(release);
+                    if (asset == null) continue;
+                    string candidate = ManagerUpdate.NormalizeVersion(Convert.ToString(release["tag_name"]));
+                    if (version != null && ManagerUpdate.CompareVersions(candidate, version) <= 0) continue;
+                    version = candidate;
+                    selected = asset;
+                }
+                if (selected == null) throw new InvalidOperationException("No published GitHub release contains the Windows manager.");
+                string download = ManagerUpdate.ValidateAssetUrl(Convert.ToString(selected["browser_download_url"]), version);
+                string digest = selected.ContainsKey("digest") ? Convert.ToString(selected["digest"]) : "";
+                string hash = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest.Substring(7).ToLowerInvariant() : "";
+                if (String.IsNullOrEmpty(digest)) hash = DownloadManagerSha256(download + ".sha256");
+                if (!IsSha256(hash)) throw new InvalidOperationException("Invalid GitHub manager checksum.");
+                long size = Convert.ToInt64(selected["size"]);
+                if (size <= 0) throw new InvalidOperationException("Invalid GitHub manager asset size.");
+                return new ManagerRelease(version, download, hash, size);
             }
         }
 
@@ -786,19 +774,19 @@ namespace RobloxMcpWebManager
             var remote = Run("git.exe", "remote get-url origin", repo, 5000);
             string url = remote.Out.Trim().TrimEnd('/');
             if (url.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) url = url.Substring(0, url.Length - 4);
-            if (String.Equals(url, "https://github.com/ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase)
-                || String.Equals(url, "git@github.com:ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase)
-                || String.Equals(url, "ssh://git@github.com/ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase))
+            if (String.Equals(url, "https://gitlab.com/ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(url, "git@gitlab.com:ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(url, "ssh://git@gitlab.com/ltseverydayyou/roblox-mcp-bridge", StringComparison.OrdinalIgnoreCase))
             {
                 var result = Run("git.exe", "remote set-url origin https://github.com/ltseverydayyou/roblox-mcp-bridge.git", repo, 5000);
-                if (result.Code != 0) throw new InvalidOperationException("Could not migrate the MCP source remote to GitLab: " + CleanError(result));
+                if (result.Code != 0) throw new InvalidOperationException("Could not migrate the MCP source remote to GitHub: " + CleanError(result));
             }
         }
 
         private async Task CheckSourceAsync(bool notify)
         {
             string repo = GetConfig("repository");
-            SendSource("Checking origin/main...", "Contacting GitLab and comparing revisions", "busy", "CHECKING", 0.08, true, "Checking...", "checkSource");
+            SendSource("Checking origin/main...", "Contacting GitHub and comparing revisions", "busy", "CHECKING", 0.08, true, "Checking...", "checkSource");
             await Task.Run(() => {
                 try { MigrateSourceRemote(repo); }
                 catch (Exception error) { SendSource("Could not update the source remote.", error.Message, "bad", "CHECK FAILED", 0, false, "Retry", "checkSource"); return; }
