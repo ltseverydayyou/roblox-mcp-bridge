@@ -82,7 +82,7 @@ For the lazy path, paste this entire block into **PowerShell**. It installs Git 
 ```powershell
 & {
     $ErrorActionPreference = "Stop"
-    $BridgeRepositoryUrl = "https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git"
+    $BridgeRepositoryUrl = "https://github.com/ltseverydayyou/roblox-mcp-bridge.git"
     $BridgeInstallDirectory = Join-Path $env:USERPROFILE "roblox-mcp-bridge"
 
     function Update-CurrentProcessPath {
@@ -156,7 +156,7 @@ If `winget` is unavailable, download Git from [git-scm.com/download/win](https:/
 
 ```powershell
 Set-Location $env:USERPROFILE
-git clone https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git
+git clone https://github.com/ltseverydayyou/roblox-mcp-bridge.git
 Set-Location .\roblox-mcp-bridge
 ```
 
@@ -214,7 +214,7 @@ The bridge checks its published version shortly after startup and every six hour
 
 ### Beginner Windows MCP Manager `.exe`
 
-`RobloxMcpManager.exe` is the easiest Windows setup. It is a standalone WebView2 control panel that uses the same HTML/CSS design system, theme controls, animations, cards, toasts, and compact layout as the localhost MCP dashboard. Download it from the [latest GitLab release](https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/releases), open it, then use **Setup → Install / repair** to install/repair prerequisites and the bridge.
+`RobloxMcpManager.exe` is the easiest Windows setup. It is a standalone WebView2 control panel that uses the same HTML/CSS design system, theme controls, animations, cards, toasts, and compact layout as the localhost MCP dashboard. Download it from the [latest GitLab release](https://github.com/ltseverydayyou/roblox-mcp-bridge/releases), open it, then use **Setup → Install / repair** to install/repair prerequisites and the bridge.
 
 ### Android MCP Manager `.apk`
 
@@ -272,7 +272,7 @@ If the automatic notice does not appear or `npm run update` does not fetch the r
 ```powershell
 & {
     $ErrorActionPreference = "Stop"
-    $BridgeRepositoryUrl = "https://gitlab.com/ltseverydayyou/roblox-mcp-bridge.git"
+    $BridgeRepositoryUrl = "https://github.com/ltseverydayyou/roblox-mcp-bridge.git"
     $BridgeCandidates = @(
         (Get-Location).Path,
         (Join-Path $env:USERPROFILE "roblox-mcp-bridge"),
@@ -383,7 +383,7 @@ end
 if env.MCP_Loader == boot then env.MCP_Loader = nil end
 ```
 
-The copied loader silently retries download, compilation, and initialization failures with a delay of 1–10 seconds, without printing, warning, or showing notifications. The connector reconnects automatically and falls back to HTTP if WebSocket fails. `DisableWebSocket = false` prefers WebSocket and permits fallback; `true` forces HTTP. Connector status appears through [Nameless Admin notifications](https://ltseverydayyou.gitlab.io/Nameless-Admin/NamelessAdminNotifications.lua), and `get-connector-state` reports the selected transport and fallback reason. Notification loading and UI failures do not interrupt the connection or write to the console. Changing the flag while connected triggers a reconnect. Saved loaders with the old reconnect loop still work; they wait for the same connector without starting another transport. Set `getgenv().MCP_AutoReconnect = false` to stop it.
+The copied loader silently retries download, compilation, and initialization failures with a delay of 1–10 seconds, without printing, warning, or showing notifications. The connector reconnects automatically and falls back to HTTP if WebSocket fails. `DisableWebSocket = false` prefers WebSocket and permits fallback; `true` forces HTTP. Connector status appears through [Nameless Admin notifications](https://ltseverydayyou.github.io/Nameless-Admin/NamelessAdminNotifications.lua), and `get-connector-state` reports the selected transport and fallback reason. Notification loading and UI failures do not interrupt the connection or write to the console. Changing the flag while connected triggers a reconnect. Saved loaders with the old reconnect loop still work; they wait for the same connector without starting another transport. Set `getgenv().MCP_AutoReconnect = false` to stop it.
 
 
 **Optional settings** (set before the `loadstring`):
@@ -487,13 +487,17 @@ Have a suggestion or need help? Join the [Discord server](https://discord.gg/FJc
 
 > **This server allows arbitrary code execution.** Only use with AI clients you trust. Port `16384` has no authentication and binds only to localhost by default — **never expose it to the internet.** For cross-machine setups, opt in to a network bind only on a trusted LAN/VPN or use an SSH tunnel. See [Advanced](docs/advanced.md) for details.
 
-## GitLab releases
+## Releases
+
+The [GitHub releases](https://github.com/ltseverydayyou/roblox-mcp-bridge/releases) include the imported APKs, Windows builds, runtime bundles and checksums.
+
+### Original GitLab pipeline
 
 GitLab CI builds and publishes the Windows EXE, Android APK, and rolling Android runtime. Run a pipeline on `main` with `PUBLISH_APPS=1` to build both managers. Ordinary `main` pipelines verify the source and publish the runtime channel. The Windows and Android builds use GitLab's Windows hosted runners; verification and publishing use Linux hosted runners.
 
 Before publishing Android, add `ANDROID_SIGNING_KEYSTORE_B64` under **Settings → CI/CD → Variables** as a masked and hidden variable containing the existing release keystore encoded as base64. Keep it private. The pipeline refuses to create a replacement signing key, verifies the APK signing identity, and removes the temporary keystore after the build. Existing installs require the original key for a compatible in-place update.
 
-Downloads live in the GitLab generic package registry and are linked from [Releases](https://gitlab.com/ltseverydayyou/roblox-mcp-bridge/-/releases). Each asset includes `.sha256` and `.json` metadata with its exact SHA-256 and size. Both managers verify downloaded bytes before installation. Installed Windows managers also migrate this project's old GitHub source remote to GitLab automatically.
+The original pipeline stores downloads in the GitLab generic package registry. Each asset includes `.sha256` and `.json` metadata with its exact SHA-256 and size. Both managers verify downloaded bytes before installation. Installed Windows managers also migrate this project's old GitHub source remote to GitLab automatically.
 
 ## License
 

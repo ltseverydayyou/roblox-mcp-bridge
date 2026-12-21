@@ -22,7 +22,7 @@ Use `import-chatgpt-files` with the ChatGPT attachment object to stage a file. P
 
 ## Find executor documentation
 
-`get-exploit-api` retrieves the public [executor documentation index](https://gitlab.com/ltseverydayyou/ltseverydayyou.gitlab.io/-/raw/main/scripts/executor-api-docs.json). Pass `executor` with a name or ID, or `{}` to list all sources. Each entry gives a documentation URL and identifies whether it describes an executor or a compatibility standard. The website JSON holds the provider list.
+`get-exploit-api` retrieves the public [executor documentation index](https://raw.githubusercontent.com/ltseverydayyou/ltseverydayyou.github.io/main/scripts/executor-api-docs.json). Pass `executor` with a name or ID, or `{}` to list all sources. Each entry gives a documentation URL and identifies whether it describes an executor or a compatibility standard. The website JSON holds the provider list.
 
 ## Execute and inspect jobs
 
