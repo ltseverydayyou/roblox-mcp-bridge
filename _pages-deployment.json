@@ -1,7 +1,7 @@
 {
   "project": "ltseverydayyou/roblox-mcp-bridge",
-  "commit": "aea2f04aac36b5d972229f2522bc61c6f666ebd1",
+  "commit": "0bd31619e914219509ca832d0d23409317043bbd",
   "ref": "main",
-  "publisher": "termux-github",
-  "deployed_at": "2026-12-21T17:21:08.321670+00:00"
+  "publisher": "windows-github",
+  "deployed_at": "2026-12-22T17:12:09.589049+00:00"
 }
